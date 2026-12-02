@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, Plus, Pencil, Search, Check, HandCoins, ArrowRight, Trash2, LogOut, LoaderCircle, CircleCheck, Tags, X, Copy } from 'lucide-react';
+import { ArrowLeft, Plus, Pencil, Search, Check, HandCoins, ArrowRight, Trash2, LogOut, LoaderCircle, CircleCheck, Tags, X, Copy, ChevronDown } from 'lucide-react';
 import { useApp } from '../lib/store';
 import { supabase } from '../lib/supabase';
 import { fmtBRL, parseUserMoney, todayISO, isoToBR, brToISO, MESES_LONGOS, sameUser, fmtDataCurta, fmtNum, isoFromDate, addDays, uid } from '../lib/utils';
-import { DEFAULT_EXP_CATS, catsOf, catOf, isMissingColumn, CATEGORIAS_SQL } from '../lib/expenseCats';
+import { catsOf, catOf, isMissingColumn, CATEGORIAS_SQL, parseCat, encodeCat, labelOf, withCatPatch, isDefaultCat } from '../lib/expenseCats';
 import { participantes, calcBalances, simplify } from '../lib/split';
 import { Sheet, Field, Segmented, ColorSwatches, EmojiPicker, Avatar, AvatarStack, Empty, UserChips } from '../components/ui';
 import { useToast, useConfirm } from '../lib/hooks';
@@ -66,10 +66,12 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
   const confirm = useConfirm();
   const [filter, setFilter] = useState('pendentes');
   const [catFilter, setCatFilter] = useState('');
+  const [subFilter, setSubFilter] = useState('');
+  const pickCat = (id) => { setCatFilter(catFilter === id ? '' : id); setSubFilter(''); };
   const [q, setQ] = useState('');
   const [expSheet, setExpSheet] = useState(null); // {} | { exp }
   const [settleOpen, setSettleOpen] = useState(false);
-  const [catsOpen, setCatsOpen] = useState(false);
+  const [catsOpen, setCatsOpen] = useState(null); // null | { focus?: catId }
 
   const cats = catsOf(grupo);
   const usernames = members.map((m) => m.username);
@@ -83,9 +85,16 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
 
   const byStatus = exps.filter((e) => (filter === 'todas' || (filter === 'pendentes' ? !e.is_settled : e.is_settled))
     && (!q || `${e.title} ${e.description || ''}`.toLowerCase().includes(q.toLowerCase())));
-  const shown = byStatus.filter((e) => !catFilter || (e.categoria || 'outros') === catFilter);
-  const usedCats = cats.filter((c) => byStatus.some((e) => (e.categoria || 'outros') === c.id));
-  const catTotals = usedCats.map((c) => ({ ...c, total: byStatus.filter((e) => (e.categoria || 'outros') === c.id).reduce((a, e) => a + Number(e.amount), 0) })).sort((a, b) => b.total - a.total);
+  const lab = (e) => labelOf(grupo, e.categoria);
+  const shown = byStatus.filter((e) => (!catFilter || lab(e).key === catFilter) && (!subFilter || lab(e).subKey === subFilter));
+  const usedCats = cats.filter((c) => byStatus.some((e) => lab(e).key === c.id));
+  const catTotals = usedCats.map((c) => {
+    const inCat = byStatus.filter((e) => lab(e).key === c.id);
+    const subs = {};
+    inCat.forEach((e) => { const l = lab(e); if (!l.subName) return; subs[l.subKey] = subs[l.subKey] || { key: l.subKey, nome: l.subName, total: 0 }; subs[l.subKey].total += Number(e.amount); });
+    return { ...c, total: inCat.reduce((a, e) => a + Number(e.amount), 0), subTotals: Object.values(subs).sort((a, b) => b.total - a.total) };
+  }).sort((a, b) => b.total - a.total);
+  const activeCat = catTotals.find((c) => c.id === catFilter);
   const catMax = catTotals[0]?.total || 1;
 
   const byMonth = [];
@@ -127,7 +136,7 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
         </div>
         <div className="toolbar-end">
           <span className="hide-sm"><AvatarStack users={members} size={28} /></span>
-          <button className="icon-btn icon-btn-outline" onClick={() => setCatsOpen(true)} aria-label="Categorias" title="Categorias do grupo"><Tags size={16} /></button>
+          <button className="icon-btn icon-btn-outline" onClick={() => setCatsOpen({})} aria-label="Categorias" title="Categorias do grupo"><Tags size={16} /></button>
           <button className="icon-btn icon-btn-outline" onClick={onEdit} aria-label="Editar grupo"><Pencil size={16} /></button>
           <button className="btn btn-primary hide-sm" onClick={() => setExpSheet({})}><Plus size={16} /> Lançar gasto</button>
         </div>
@@ -167,12 +176,20 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
 
       {usedCats.length > 1 && (
         <div className="chip-scroll">
-          <button className={`chip chip-list ${!catFilter ? 'on' : 'off-soft'}`} style={{ '--c': 'var(--brand)' }} onClick={() => setCatFilter('')}>Todas</button>
+          <button className={`chip chip-list ${!catFilter ? 'on' : 'off-soft'}`} style={{ '--c': 'var(--brand)' }} onClick={() => pickCat('')}>Todas</button>
           {usedCats.map((c) => (
-            <button key={c.id} className={`chip chip-list ${catFilter === c.id ? 'on' : 'off-soft'}`} style={{ '--c': c.cor }} onClick={() => setCatFilter(catFilter === c.id ? '' : c.id)}>
+            <button key={c.id} className={`chip chip-list ${catFilter === c.id ? 'on' : 'off-soft'}`} style={{ '--c': c.cor }} onClick={() => pickCat(c.id)}>
               <span>{c.icone}</span>{c.nome}
             </button>
           ))}
+        </div>
+      )}
+
+      {activeCat?.subTotals.length > 0 && (
+        <div className="chip-scroll sub-chips">
+          <span className="muted small">{activeCat.icone} {activeCat.nome}:</span>
+          <button className={`chip chip-list ${!subFilter ? 'on' : 'off-soft'}`} style={{ '--c': activeCat.cor }} onClick={() => setSubFilter('')}>Todas</button>
+          {activeCat.subTotals.map((sb) => <button key={sb.key} className={`chip chip-list ${subFilter === sb.key ? 'on' : 'off-soft'}`} style={{ '--c': activeCat.cor }} onClick={() => setSubFilter(subFilter === sb.key ? '' : sb.key)}>{sb.nome}</button>)}
         </div>
       )}
 
@@ -189,13 +206,14 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
                 {g.items.map((e) => {
                   const share = myShare(e);
                   const iPaid = sameUser(e.paid_by, loggedUser);
-                  const c = catOf(grupo, e.categoria) || catOf(grupo, 'outros');
+                  const { cat: c, subName } = lab(e);
                   return (
                     <li key={e.id} className={`exp-row ${e.is_settled ? 'settled' : ''}`}>
                       <button className="exp-main" onClick={() => setExpSheet({ exp: e })}>
                         <span className="exp-cat" style={{ '--c': c.cor }} title={c.nome}>{c.icone}</span>
                         <span className="exp-text">
                           <strong>{e.title}</strong>
+                          <small className="exp-catline" style={{ '--c': c.cor }}>{c.nome}{subName ? ` › ${subName}` : ''}</small>
                           <small>{iPaid ? 'Você pagou' : `${userName(e.paid_by)} pagou`} · {fmtDataCurta(expDateISO(e))} · {splitLabel(e)}</small>
                           {(e.description || e.desc) && <small className="exp-desc">{e.description || e.desc}</small>}
                         </span>
@@ -223,10 +241,17 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
             <ul>
               {catTotals.map((c) => (
                 <li key={c.id}>
-                  <button className={catFilter === c.id ? 'on' : ''} onClick={() => setCatFilter(catFilter === c.id ? '' : c.id)}>
+                  <button className={catFilter === c.id && !subFilter ? 'on' : ''} onClick={() => pickCat(c.id)}>
                     <span className="rank-top"><span>{c.icone} {c.nome}</span><span className="num">{fmtBRL(c.total)}</span></span>
                     <span className="rank-bar"><span style={{ width: `${(c.total / catMax) * 100}%`, background: c.cor }} /></span>
                   </button>
+                  {c.subTotals.length > 0 && (
+                    <ul className="sub-totals">
+                      {c.subTotals.map((sb) => (
+                        <li key={sb.key}><button className={subFilter === sb.key ? 'on' : ''} onClick={() => { setCatFilter(c.id); setSubFilter(subFilter === sb.key ? '' : sb.key); }}><span>{sb.nome}</span><span className="num">{fmtBRL(sb.total)}</span></button></li>
+                      ))}
+                    </ul>
+                  )}
                 </li>
               ))}
             </ul>
@@ -236,7 +261,7 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
 
       <button className="fab show-sm" onClick={() => setExpSheet({})} aria-label="Lançar gasto"><Plus size={26} /></button>
 
-      {expSheet && <ExpenseSheet exp={expSheet.exp} grupo={grupo} members={members} onClose={() => setExpSheet(null)} onManageCats={() => setCatsOpen(true)}
+      {expSheet && <ExpenseSheet exp={expSheet.exp} grupo={grupo} members={members} onClose={() => setExpSheet(null)} onManageCats={(focusId) => setCatsOpen({ focus: focusId })}
         onDelete={async (e) => {
           if (!(await confirm({ title: `Excluir "${e.title}"?`, message: 'Esse gasto será removido para todos do grupo.', danger: true, confirmLabel: 'Excluir' }))) return;
           setSharedExpenses((prev) => prev.filter((x) => x.id !== e.id));
@@ -245,18 +270,35 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
           if (error) toast('Erro ao excluir no servidor.', { type: 'error' }); else toast('Gasto excluído.');
         }} />}
       {settleOpen && <SettleSheet pend={pend} transfers={transfers} onClose={() => setSettleOpen(false)} userName={userName} />}
-      {catsOpen && <CategoriesSheet grupo={grupo} onClose={() => setCatsOpen(false)} />}
+      {catsOpen && <CategoriesSheet grupo={grupo} focusId={catsOpen.focus} onClose={() => setCatsOpen(null)} />}
       {groupSheet && <GroupSheet grupo={groupSheet.grupo} members={members} onClose={() => setGroupSheet(null)} onDeleted={() => { setGroupSheet(null); onBack(); }} />}
     </div>
   );
 }
 
+// Salva as categorias personalizadas do grupo (precisa da coluna grupos.categorias)
+function useSaveCats(grupo) {
+  const { setGrupos } = useApp();
+  const toast = useToast();
+  return async (list) => {
+    const { error } = await supabase.from('grupos').update({ categorias: list }).eq('id', grupo.id);
+    if (error) { toast(isMissingColumn(error) ? 'Falta atualizar o banco para salvar categorias — veja o aviso no topo do grupo.' : 'Erro ao salvar.', { type: 'error', duration: 7000 }); return false; }
+    setGrupos((gs) => gs.map((g) => (g.id === grupo.id ? { ...g, categorias: list } : g)));
+    return true;
+  };
+}
+
 function ExpenseSheet({ exp, grupo, members, onClose, onDelete, onManageCats }) {
   const { loggedUser, setSharedExpenses } = useApp();
   const toast = useToast();
+  const saveCats = useSaveCats(grupo);
   const cats = catsOf(grupo);
   const meIn = members.find((m) => sameUser(m.username, loggedUser));
-  const [cat, setCat] = useState(exp?.categoria || '');
+  const init = parseCat(exp?.categoria);
+  const [cat, setCat] = useState(init.cat);
+  const [sub, setSub] = useState(init.sub || (init.text ? '__outro' : ''));
+  const [outro, setOutro] = useState(init.text);
+  const [guardar, setGuardar] = useState(false);
   const [title, setTitle] = useState(exp?.title || '');
   const [amount, setAmount] = useState(exp ? fmtNum(exp.amount) : '');
   const [date, setDate] = useState(exp ? expDateISO(exp) : todayISO());
@@ -272,20 +314,37 @@ function ExpenseSheet({ exp, grupo, members, onClose, onDelete, onManageCats }) 
   const parts = participantes({ split_mode: split, paid_by: paidBy }, usernames);
   const per = parts.length ? n / parts.length : 0;
   const catObj = catOf(grupo, cat);
+  const subs = catObj?.subs || [];
+  const subObj = subs.find((x) => x.id === sub);
+  const autoTitle = subObj?.nome || (sub === '__outro' && outro.trim()) || catObj?.nome || '';
   const yest = isoFromDate(addDays(new Date(), -1));
+
+  const chooseCat = (id) => { setCat(cat === id ? '' : id); setSub(''); setOutro(''); setGuardar(false); setError(''); };
 
   const save = async () => {
     if (!(n > 0)) return setError('Informe um valor maior que zero.');
-    const finalTitle = title.trim() || catObj?.nome;
+    const finalTitle = title.trim() || autoTitle;
     if (!finalTitle) return setError('Escolha uma categoria ou escreva o que foi.');
+    if (sub === '__outro' && !outro.trim()) return setError('Escreva qual é a subcategoria em “Outro”.');
     setSaving(true);
-    const row = { date: isoToBR(date), title: finalTitle, description: desc.trim(), amount: n, paid_by: paidBy, split_mode: split, is_settled: settled, grupo_id: grupo.id, categoria: cat || null };
+    let subId = sub && sub !== '__outro' ? sub : '';
+    let text = sub === '__outro' ? outro.trim() : '';
+    // "Outro" que vai virar subcategoria frequente
+    if (text && guardar) {
+      const exists = subs.find((x) => x.nome.toLowerCase() === text.toLowerCase());
+      if (exists) subId = exists.id;
+      else {
+        const novo = { id: uid(), nome: text };
+        if (await saveCats(withCatPatch(grupo, cat, { subs: [...subs, novo] }))) subId = novo.id;
+      }
+      if (subId) text = '';
+    }
+    const row = { date: isoToBR(date), title: finalTitle, description: desc.trim(), amount: n, paid_by: paidBy, split_mode: split, is_settled: settled, grupo_id: grupo.id, categoria: encodeCat(cat, subId, text) };
     const write = (r) => (exp ? supabase.from('shared_expenses').update(r).eq('id', exp.id) : supabase.from('shared_expenses').insert([r]));
     const full = exp ? row : { id: Date.now(), ...row };
     setSharedExpenses((prev) => (exp ? prev.map((e) => (e.id === exp.id ? { ...e, ...row } : e)) : [full, ...prev]));
     let { error: err } = await write(full);
     if (isMissingColumn(err)) {
-      // banco sem a coluna de categoria: salva sem ela e avisa
       const rest = { ...full }; delete rest.categoria;
       ({ error: err } = await write(rest));
       if (!err) toast('Gasto salvo, mas sem a categoria: falta atualizar o banco (veja o aviso no topo do grupo).', { duration: 7000 });
@@ -318,15 +377,37 @@ function ExpenseSheet({ exp, grupo, members, onClose, onDelete, onManageCats }) 
         <Field label="Categoria">
           <div className="cat-grid">
             {cats.map((c) => (
-              <button type="button" key={c.id} className={`cat-tile ${cat === c.id ? 'on' : ''}`} style={{ '--c': c.cor }} onClick={() => { setCat(cat === c.id ? '' : c.id); setError(''); }}>
+              <button type="button" key={c.id} className={`cat-tile ${cat === c.id ? 'on' : ''}`} style={{ '--c': c.cor }} onClick={() => chooseCat(c.id)}>
                 <span>{c.icone}</span><small>{c.nome}</small>
               </button>
             ))}
-            <button type="button" className="cat-tile cat-new" onClick={onManageCats}><span><Plus size={18} /></span><small>Nova</small></button>
+            <button type="button" className="cat-tile cat-new" onClick={() => onManageCats()}><span><Plus size={18} /></span><small>Nova</small></button>
           </div>
         </Field>
-        <Field label="Descrição" hint={!title && catObj ? `Se ficar vazio, usa “${catObj.nome}”.` : undefined}>
-          <input className="input" placeholder={catObj ? catObj.nome : 'Ex: Feira do mês, conta de luz…'} value={title} onChange={(e) => { setTitle(e.target.value); setError(''); }} />
+        {catObj && subs.length > 0 && (
+          <div className="field sub-field" style={{ '--c': catObj.cor }}>
+            <span className="field-label sub-label">
+              <span>Subcategoria de {catObj.icone} {catObj.nome}</span>
+              <button type="button" className="btn-link small" onClick={() => onManageCats(catObj.id)}><Pencil size={12} /> Editar</button>
+            </span>
+            <div className="chip-wrap">
+              {subs.map((x) => <button type="button" key={x.id} className={`chip chip-sub ${sub === x.id ? 'on' : ''}`} onClick={() => { setSub(sub === x.id ? '' : x.id); setError(''); }}>{x.nome}</button>)}
+              <button type="button" className={`chip chip-sub ${sub === '__outro' ? 'on' : ''}`} onClick={() => setSub(sub === '__outro' ? '' : '__outro')}>Outro…</button>
+            </div>
+            {sub === '__outro' && (
+              <div className="outro-box">
+                <input className="input" placeholder="Ex: Táxi, Ônibus…" value={outro} onChange={(e) => { setOutro(e.target.value); setError(''); }} />
+                <label className="check-line"><input type="checkbox" className="cbx" checked={guardar} onChange={(e) => setGuardar(e.target.checked)} /> Salvar como subcategoria frequente</label>
+              </div>
+            )}
+          </div>
+        )}
+        {catObj && !subs.length && cat !== 'outros' && (
+          <button type="button" className="btn-link small add-sub-link" onClick={() => onManageCats(catObj.id)}><Plus size={12} /> Criar subcategorias para {catObj.nome}</button>
+        )}
+        <Field label="Observações (opcional)"><textarea className="input" rows={2} placeholder="Detalhes do gasto" value={desc} onChange={(e) => setDesc(e.target.value)} /></Field>
+        <Field label="Nome (opcional)" hint={!title && autoTitle ? `Se ficar vazio, usa “${autoTitle}”.` : undefined}>
+          <input className="input" placeholder={autoTitle || 'Ex: Feira do mês, conta de luz…'} value={title} onChange={(e) => { setTitle(e.target.value); setError(''); }} />
         </Field>
         <Field label="Data">
           <div className="chip-wrap">
@@ -343,7 +424,6 @@ function ExpenseSheet({ exp, grupo, members, onClose, onDelete, onManageCats }) 
             {splitOptions.map((o) => <button type="button" key={o.value} className={`chip ${split === o.value ? 'on' : ''}`} onClick={() => setSplit(o.value)}>{o.label}</button>)}
           </div>
         </Field>
-        <Field label="Observação (opcional)"><input className="input" placeholder="Detalhes" value={desc} onChange={(e) => setDesc(e.target.value)} /></Field>
         <button type="button" className={`toggle-row ${settled ? 'on' : ''}`} style={{ '--sec': 'var(--inc)' }} onClick={() => setSettled(!settled)}>
           <span className="mcheck">{settled && <Check size={14} strokeWidth={3.5} />}</span>
           <span className="toggle-text"><strong>{settled ? 'Já acertado' : 'Ainda em aberto'}</strong><small>{settled ? 'Não entra no saldo do grupo' : 'Toque se o acerto já foi feito'}</small></span>
@@ -354,50 +434,101 @@ function ExpenseSheet({ exp, grupo, members, onClose, onDelete, onManageCats }) 
   );
 }
 
-function CategoriesSheet({ grupo, onClose }) {
-  const { setGrupos } = useApp();
+function CategoriesSheet({ grupo, focusId, onClose }) {
   const toast = useToast();
-  const custom = grupo.categorias || [];
-  const [nome, setNome] = useState('');
-  const [icone, setIcone] = useState('🏷️');
-  const [cor, setCor] = useState('#8B5CF6');
+  const confirm = useConfirm();
+  const saveCats = useSaveCats(grupo);
+  const cats = catsOf(grupo);
+  const [open, setOpen] = useState(focusId || null);
+  const [newSub, setNewSub] = useState('');
+  const [editCat, setEditCat] = useState(null); // { id?, nome, icone, cor }
   const [saving, setSaving] = useState(false);
   const missing = grupo.categorias === undefined;
 
-  const persist = async (list) => {
-    setSaving(true);
-    const { error } = await supabase.from('grupos').update({ categorias: list }).eq('id', grupo.id);
-    setSaving(false);
-    if (error) { toast(isMissingColumn(error) ? 'Falta atualizar o banco para salvar categorias — siga o passo acima.' : 'Erro ao salvar.', { type: 'error', duration: 7000 }); return false; }
-    setGrupos((gs) => gs.map((g) => (g.id === grupo.id ? { ...g, categorias: list } : g)));
-    return true;
+  const persist = async (list) => { setSaving(true); const ok = await saveCats(list); setSaving(false); return ok; };
+  const setSubs = (c, subs) => persist(withCatPatch(grupo, c.id, { subs }));
+
+  const addSub = async (c) => {
+    const nome = newSub.trim();
+    if (!nome) return;
+    if (c.subs.some((x) => x.nome.toLowerCase() === nome.toLowerCase())) { toast('Essa subcategoria já existe.'); return; }
+    if (await setSubs(c, [...c.subs, { id: uid(), nome }])) setNewSub('');
   };
-  const add = async () => {
+  const renameSub = (c, id, nome) => {
     const n = nome.trim();
-    if (!n) return;
-    if (catsOf(grupo).some((c) => c.nome.toLowerCase() === n.toLowerCase())) { toast('Essa categoria já existe.'); return; }
-    if (await persist([...custom, { id: uid(), nome: n, icone, cor }])) { setNome(''); toast(`Categoria "${n}" criada.`); }
+    const old = c.subs.find((x) => x.id === id);
+    if (!n || !old || old.nome === n) return;
+    setSubs(c, c.subs.map((x) => (x.id === id ? { ...x, nome: n } : x)));
+    toast(`Renomeada para “${n}”. Os gastos já lançados mudam junto.`);
+  };
+  const removeSub = async (c, x) => {
+    if (!(await confirm({ title: `Remover “${x.nome}”?`, message: 'Os gastos já lançados com ela ficam só com a categoria.', confirmLabel: 'Remover', danger: true }))) return;
+    setSubs(c, c.subs.filter((y) => y.id !== x.id));
+  };
+  const saveCatForm = async () => {
+    const nome = editCat.nome.trim();
+    if (!nome) return;
+    if (cats.some((c) => c.nome.toLowerCase() === nome.toLowerCase() && c.id !== editCat.id)) { toast('Essa categoria já existe.'); return; }
+    const id = editCat.id || uid();
+    const existing = cats.find((c) => c.id === id);
+    if (await persist(withCatPatch(grupo, id, { nome, icone: editCat.icone, cor: editCat.cor, subs: existing?.subs || [] }))) {
+      toast(editCat.id ? 'Categoria atualizada.' : `Categoria “${nome}” criada.`);
+      setEditCat(null); setOpen(id);
+    }
+  };
+  const removeCat = async (c) => {
+    if (!(await confirm({ title: `Excluir “${c.nome}”?`, message: 'Os gastos já lançados com ela passam a aparecer em “Outros”.', confirmLabel: 'Excluir', danger: true }))) return;
+    persist((grupo.categorias || []).filter((x) => x.id !== c.id));
   };
 
   return (
-    <Sheet open onClose={onClose} title="Categorias" subtitle={`${grupo.icone} ${grupo.nome}`} size="sm">
+    <Sheet open onClose={onClose} title="Categorias e subcategorias" subtitle={`${grupo.icone} ${grupo.nome}`} size="md">
       {missing && <SqlHelp />}
-      <div className="cat-manage">
-        {DEFAULT_EXP_CATS.map((c) => <span key={c.id} className="cat-pill" style={{ '--c': c.cor }}>{c.icone} {c.nome}</span>)}
-        {custom.map((c) => (
-          <span key={c.id} className="cat-pill custom" style={{ '--c': c.cor }}>{c.icone} {c.nome}
-            <button onClick={() => persist(custom.filter((x) => x.id !== c.id))} aria-label={`Remover ${c.nome}`}><X size={13} /></button>
-          </span>
+      <ul className="cat-admin">
+        {cats.map((c) => (
+          <li key={c.id} className={open === c.id ? 'open' : ''} style={{ '--c': c.cor }}>
+            <div className="cat-admin-head">
+              <button className="cat-admin-toggle" onClick={() => { setOpen(open === c.id ? null : c.id); setNewSub(''); }}>
+                <span className="exp-cat">{c.icone}</span>
+                <span className="grow"><strong>{c.nome}</strong><small>{c.subs.length ? c.subs.map((x) => x.nome).join(', ') : 'Sem subcategorias'}</small></span>
+                <ChevronDown size={16} className={open === c.id ? 'rot' : ''} />
+              </button>
+              <button className="icon-btn sm" onClick={() => setEditCat({ id: c.id, nome: c.nome, icone: c.icone, cor: c.cor })} aria-label={`Editar ${c.nome}`}><Pencil size={14} /></button>
+              {!isDefaultCat(c.id) && <button className="icon-btn sm" onClick={() => removeCat(c)} aria-label={`Excluir ${c.nome}`}><Trash2 size={14} /></button>}
+            </div>
+            {open === c.id && (
+              <div className="cat-admin-body">
+                {c.subs.map((x) => (
+                  <div key={x.id} className="sub-row">
+                    <input className="input input-sm" defaultValue={x.nome} onBlur={(e) => renameSub(c, x.id, e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }} aria-label={`Nome da subcategoria ${x.nome}`} />
+                    <button className="icon-btn sm" onClick={() => removeSub(c, x)} aria-label={`Remover ${x.nome}`}><X size={14} /></button>
+                  </div>
+                ))}
+                <div className="sub-row">
+                  <input className="input input-sm" placeholder="Nova subcategoria (ex: Uber, 99 Pop)" value={newSub} onChange={(e) => setNewSub(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') addSub(c); }} />
+                  <button className="btn btn-primary btn-sm" onClick={() => addSub(c)} disabled={!newSub.trim() || saving}><Plus size={14} /> Adicionar</button>
+                </div>
+                <small className="muted">Toque no nome para editar. “Outro…” sempre aparece no lançamento para casos isolados.</small>
+              </div>
+            )}
+          </li>
         ))}
-      </div>
-      <div className="card-form">
-        <div className="ident-row">
-          <EmojiPicker value={icone} onChange={setIcone} color={cor} />
-          <Field label="Nova categoria" className="grow"><input className="input" placeholder="Ex: Feira, Gás, Faxina" value={nome} onChange={(e) => setNome(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add(); }} /></Field>
+      </ul>
+      {editCat ? (
+        <div className="card-form">
+          <div className="ident-row">
+            <EmojiPicker value={editCat.icone} onChange={(icone) => setEditCat({ ...editCat, icone })} color={editCat.cor} />
+            <Field label={editCat.id ? 'Nome da categoria' : 'Nova categoria'} className="grow"><input className="input" placeholder="Ex: Feira, Faxina" value={editCat.nome} onChange={(e) => setEditCat({ ...editCat, nome: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') saveCatForm(); }} /></Field>
+          </div>
+          <ColorSwatches value={editCat.cor} onChange={(cor) => setEditCat({ ...editCat, cor })} />
+          <div className="row-end">
+            <button className="btn btn-ghost btn-sm" onClick={() => setEditCat(null)}>Cancelar</button>
+            <button className="btn btn-primary btn-sm" onClick={saveCatForm} disabled={!editCat.nome.trim() || saving}>Salvar</button>
+          </div>
         </div>
-        <ColorSwatches value={cor} onChange={setCor} />
-        <div className="row-end"><button className="btn btn-primary btn-sm" onClick={add} disabled={!nome.trim() || saving}><Plus size={15} /> Criar categoria</button></div>
-      </div>
+      ) : (
+        <button className="btn btn-ghost" onClick={() => setEditCat({ nome: '', icone: '🏷️', cor: '#8B5CF6' })}><Plus size={16} /> Nova categoria</button>
+      )}
     </Sheet>
   );
 }

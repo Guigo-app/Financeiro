@@ -2,11 +2,14 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   TrendingUp, TrendingDown, PiggyBank, Plus, MoreHorizontal, ChevronDown, ChevronRight, Check, StickyNote, Pencil, Palette,
   ArrowUp, ArrowDown, Repeat, Trash2, Layers, Ungroup, SquareCheck, FolderPlus, Copy, Download, X, GripVertical, Eraser, Tag,
-  CreditCard, SlidersHorizontal, Target, Maximize2, Minimize2, PiggyBank as Reserve, Undo2, Split,
+  CreditCard, SlidersHorizontal, Target, Maximize2, Minimize2, Paintbrush, Bold, Columns3, PiggyBank as Reserve, Undo2, Split,
 } from 'lucide-react';
 import { useApp } from '../lib/store';
 import { MESES, parseMoney, parseUserMoney, fmtNum, fmtBRL, clone, uid } from '../lib/utils';
 import { periodsOf, isOnCard, PAGAMENTOS } from '../lib/periods';
+
+// Cores para pintar células (tons claros, como marca-texto)
+const PINTURAS = ['#FEF08A', '#BBF7D0', '#BFDBFE', '#FBCFE8', '#FED7AA', '#DDD6FE', '#FECACA', '#E2E8F0'];
 import { Sheet, ActionList, Field, Segmented, Stepper, ColorSwatches, Empty } from '../components/ui';
 import { useToast, useConfirm, useLongPress } from '../lib/hooks';
 
@@ -46,6 +49,16 @@ export default function Planilha() {
   const [moreOpen, setMoreOpen] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
   const [focus, setFocus] = useState(false);
+  const [fit, setFit] = useState(() => localStorage.getItem('fin_fit') !== '0');
+  const toggleFit = () => setFit((f) => { localStorage.setItem('fin_fit', f ? '0' : '1'); return !f; });
+  const [tool, setTool] = useState(null); // null | 'pintar' | 'nota'
+  const [brush, setBrush] = useState({ bg: PINTURAS[0], b: false, erase: false });
+  const painting = useRef(false);
+  useEffect(() => {
+    const up = () => { painting.current = false; };
+    window.addEventListener('mouseup', up);
+    return () => window.removeEventListener('mouseup', up);
+  }, []);
 
   // Tela cheia: só a tabela do ano. Usa a tela cheia do navegador quando disponível.
   const enterFocus = () => {
@@ -55,6 +68,7 @@ export default function Planilha() {
   };
   const exitFocus = () => {
     setFocus(false);
+    setTool(null);
     if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
   };
   useEffect(() => {
@@ -89,6 +103,19 @@ export default function Planilha() {
   const raw = (pk, item) => valores[anoKey]?.[pk]?.[item] ?? '';
   const isChecked = (pk, item) => checkedIn(anoKey, pk, item);
   const nota = (pk, item) => notas[anoKey]?.[pk]?.[item] || '';
+  const fmtOf = (pk, item) => settings.formatos?.[anoKey]?.[pk]?.[item];
+  // Formatação da célula (cor de fundo e negrito), como numa planilha
+  const setFormat = (pk, item, f) => update('settings', (st) => {
+    const fm = clone(st.formatos || {});
+    fm[anoKey] = fm[anoKey] || {}; fm[anoKey][pk] = fm[anoKey][pk] || {};
+    if (!f || (!f.bg && !f.b)) delete fm[anoKey][pk][item]; else fm[anoKey][pk][item] = f;
+    return { ...st, formatos: fm };
+  });
+  const paintCell = (pk, item) => {
+    if (brush.erase) return setFormat(pk, item, null);
+    const cur = fmtOf(pk, item) || {};
+    setFormat(pk, item, { ...cur, ...(brush.bg ? { bg: brush.bg } : {}), b: brush.b || undefined });
+  };
 
   const totalIn = (ak, pk, items = [], filtro = 'todos') => items.reduce((acc, it) => {
     if (isOnCard(settings, it)) return acc;
@@ -200,6 +227,7 @@ export default function Planilha() {
       const s = clone(prev.settings);
       if (s.itens?.[oldName]) { s.itens[nome] = s.itens[oldName]; delete s.itens[oldName]; }
       s.cartoes = s.cartoes.map((c) => (c.item === oldName ? { ...c, item: nome } : c));
+      if (s.formatos) s.formatos = moveKeys(s.formatos);
       return {
         categorias: { ...prev.categorias, [tipo]: prev.categorias[tipo].map((i) => (i === oldName ? nome : i)) },
         valores: moveKeys(prev.valores), notas: moveKeys(prev.notas), checks: moveKeys(prev.checks),
@@ -215,6 +243,7 @@ export default function Planilha() {
       const strip = (obj) => { const out = clone(obj); Object.values(out).forEach((y) => Object.values(y || {}).forEach((m) => items.forEach((it) => { if (m) delete m[it]; }))); return out; };
       const ic = clone(prev.item_colors); const ig = clone(prev.item_groups); const s = clone(prev.settings);
       items.forEach((it) => { if (ic[tipo]) delete ic[tipo][it]; if (ig[tipo]) delete ig[tipo][it]; delete s.itens[it]; });
+      if (s.formatos) s.formatos = strip(s.formatos);
       s.cartoes = s.cartoes.filter((c) => !items.includes(c.item));
       return {
         categorias: { ...prev.categorias, [tipo]: prev.categorias[tipo].filter((i) => !items.includes(i)) },
@@ -452,7 +481,12 @@ export default function Planilha() {
     isNow: ano === curYear && i === curP, sec: s, onCard: !!cardOfItem(item), col: i, item, mes: p.short,
     onChange: (t) => setRaw(p.key, item, t), onCommit: (t) => commitValor(p.key, item, t), onToggle: () => toggleCheck(p.key, item),
     onMenu: () => setCellSheet({ tipo: s.key, item, pIdx: i }),
+    fmt: fmtOf(p.key, item), tool,
+    onToolDown: () => { if (tool === 'pintar') { painting.current = true; paintCell(p.key, item); } else if (tool === 'nota') setCellSheet({ tipo: s.key, item, pIdx: i }); },
+    onToolEnter: () => { if (tool === 'pintar' && painting.current) paintCell(p.key, item); },
   });
+  const compact = focus && fit;
+  const fm = compact ? fmtNum : fmtBRL;
 
   return (
     <div className={`page ${view === 'ano' ? 'page-fill' : ''} ${focus ? 'focus-mode' : ''}`}>
@@ -508,6 +542,25 @@ export default function Planilha() {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {view === 'ano' && totalItems > 0 && (
+        <div className="sheet-tools">
+          <button className={`tool-btn ${tool === 'pintar' ? 'on' : ''}`} onClick={() => setTool(tool === 'pintar' ? null : 'pintar')} title="Pintar células (clique ou arraste)"><Paintbrush size={16} /><span>Pintar</span></button>
+          <button className={`tool-btn ${tool === 'nota' ? 'on' : ''}`} onClick={() => setTool(tool === 'nota' ? null : 'nota')} title="Clique numa célula para anotar"><StickyNote size={16} /><span>Nota</span></button>
+          {tool === 'pintar' && (
+            <div className="paint-palette">
+              {PINTURAS.map((c) => (
+                <button key={c} className={`paint-sw ${!brush.erase && brush.bg === c ? 'on' : ''}`} style={{ '--fill': c }} onClick={() => setBrush({ ...brush, bg: c, erase: false })} aria-label={`Cor ${c}`} />
+              ))}
+              <button className={`paint-sw none ${!brush.erase && !brush.bg ? 'on' : ''}`} onClick={() => setBrush({ ...brush, bg: null, erase: false })} title="Sem cor (só negrito)" aria-label="Sem cor"><X size={12} /></button>
+              <button className={`tool-btn sm ${brush.b && !brush.erase ? 'on' : ''}`} onClick={() => setBrush({ ...brush, b: !brush.b, erase: false })} title="Negrito"><Bold size={15} /></button>
+              <button className={`tool-btn sm ${brush.erase ? 'on' : ''}`} onClick={() => setBrush({ ...brush, erase: !brush.erase })} title="Borracha: limpa cor e negrito"><Eraser size={15} /><span>Borracha</span></button>
+            </div>
+          )}
+          {tool && <span className="tool-hint">{tool === 'pintar' ? (brush.erase ? 'Clique ou arraste para limpar' : 'Clique ou arraste sobre as células') : 'Clique numa célula para escrever a nota'} · <button className="btn-link" onClick={() => setTool(null)}>Concluir</button></span>}
+          {focus && <button className={`tool-btn ml-auto ${fit ? 'on' : ''}`} onClick={toggleFit} title="Encaixar todas as colunas na tela"><Columns3 size={16} /><span>{fit ? 'Ajustado à tela' : 'Ajustar à tela'}</span></button>}
         </div>
       )}
 
@@ -583,7 +636,7 @@ export default function Planilha() {
         </div>
       ) : (
         <div className="sheet-table-wrap">
-          <table className={`ptable ${quinz ? 'quinz' : ''}`}>
+          <table className={`ptable ${quinz ? 'quinz' : ''} ${compact ? 'fit' : ''} ${tool ? `tooling tooling-${tool}` : ''}`}>
             <colgroup>
               <col className="c-item" />
               {periods.map((p) => <col key={p.key} className="c-mes" />)}
@@ -623,7 +676,7 @@ export default function Planilha() {
                     {!isCol && s.key === 'Rendas' && settings.remanescente && (
                       <tr className="item-row carry">
                         <td className="sticky-col"><div className="item-cell"><Undo2 size={14} className="muted" /><span className="item-name static">Saldo anterior</span></div></td>
-                        {periods.map((p, i) => <td key={p.key} className={`num ${carry[i] < 0 ? 'neg' : ''}`}>{fmtBRL(carry[i])}</td>)}
+                        {periods.map((p, i) => <td key={p.key} className={`num ${carry[i] < 0 ? 'neg' : ''}`}>{fm(carry[i])}</td>)}
                         <td className="col-total" />
                       </tr>
                     )}
@@ -649,11 +702,11 @@ export default function Planilha() {
                                 {item}
                               </button>
                               {(card || invoiceOf) && <CreditCard size={13} className="muted" aria-label={card ? `No cartão ${card.nome}` : 'Fatura do cartão'} />}
-                              {mi && <span className="meta-chip" title={`${fmtBRL(mi.acc)} de ${fmtBRL(mi.meta)}`}>{mi.pct}%</span>}
+                              {mi && <span className="meta-chip" title={`${fm(mi.acc)} de ${fm(mi.meta)}`}>{mi.pct}%</span>}
                             </div>
                           </td>
                           {periods.map((p, i) => <Cell key={p.key} {...cellProps(s, item, p, i)} />)}
-                          <td className="col-total num">{fmtBRL(periods.reduce((a, p) => a + val(p.key, item), 0))}</td>
+                          <td className="col-total num">{fm(periods.reduce((a, p) => a + val(p.key, item), 0))}</td>
                         </tr>
                       );
                     })}
@@ -663,14 +716,14 @@ export default function Planilha() {
                     {showFalta[s.key] && (
                       <tr className="falta-row" style={{ '--sec': s.color }}>
                         <td className="sticky-col">{s.falta}</td>
-                        {periods.map((p) => <td key={p.key} className="num">{fmtBRL(total(p.key, items, 'pendentes'))}</td>)}
-                        <td className="col-total num">{fmtBRL(periods.reduce((a, p) => a + total(p.key, items, 'pendentes'), 0))}</td>
+                        {periods.map((p) => <td key={p.key} className="num">{fm(total(p.key, items, 'pendentes'))}</td>)}
+                        <td className="col-total num">{fm(periods.reduce((a, p) => a + total(p.key, items, 'pendentes'), 0))}</td>
                       </tr>
                     )}
                     <tr className="total-row" style={{ '--sec': s.color }} onClick={() => setShowFalta((f) => ({ ...f, [s.key]: !f[s.key] }))} title={`Mostrar/ocultar "${s.falta}"`}>
                       <td className="sticky-col"><span className="total-label">Total {s.label} <ChevronDown size={14} className={showFalta[s.key] ? 'rot' : ''} /></span></td>
-                      {periods.map((p) => <td key={p.key} className="num">{fmtBRL(total(p.key, items))}</td>)}
-                      <td className="col-total num">{fmtBRL(periods.reduce((a, p) => a + total(p.key, items), 0))}</td>
+                      {periods.map((p) => <td key={p.key} className="num">{fm(total(p.key, items))}</td>)}
+                      <td className="col-total num">{fm(periods.reduce((a, p) => a + total(p.key, items), 0))}</td>
                     </tr>
                     <tr className="gap-row"><td className="sticky-col" /><td colSpan={P + 1} /></tr>
                   </Fragment>
@@ -682,20 +735,20 @@ export default function Planilha() {
                 <>
                   <tr className="saldo-row saldo-sub" style={{ '--b': '88px' }}>
                     <td className="sticky-col">Saldo confirmado</td>
-                    {periods.map((p, i) => <SaldoTd key={p.key} v={saldo(i, 'validados')} />)}
+                    {periods.map((p, i) => <SaldoTd fm={fm} key={p.key} v={saldo(i, 'validados')} />)}
                     <td className="col-total" />
                   </tr>
                   <tr className="saldo-row saldo-sub" style={{ '--b': '44px' }}>
                     <td className="sticky-col">{allItemNames.some((it) => settings.itens?.[it]?.reserva) ? 'Reservar p/ próximo' : 'Saldo acumulado'}</td>
-                    {periods.map((p, i) => (allItemNames.some((it) => settings.itens?.[it]?.reserva) ? <td key={p.key} className="num">{fmtBRL(reservaPara(i))}</td> : <SaldoTd key={p.key} v={saldoAcumulado(i)} />))}
+                    {periods.map((p, i) => (allItemNames.some((it) => settings.itens?.[it]?.reserva) ? <td key={p.key} className="num">{fm(reservaPara(i))}</td> : <SaldoTd fm={fm} key={p.key} v={saldoAcumulado(i)} />))}
                     <td className="col-total" />
                   </tr>
                 </>
               )}
               <tr className="saldo-row" style={{ '--b': '0px' }} onClick={() => setShowSaldoExtra((x) => !x)} title="Mostrar saldo confirmado e acumulado">
                 <td className="sticky-col"><span className="total-label">Saldo {quinz ? 'quinzena' : 'do mês'} <ChevronDown size={14} className={showSaldoExtra ? '' : 'rot'} /></span></td>
-                {periods.map((p, i) => <SaldoTd key={p.key} v={saldo(i)} />)}
-                <SaldoTd v={periods.reduce((a, p) => a + ownSaldoIn(anoKey, p.key), 0)} total />
+                {periods.map((p, i) => <SaldoTd fm={fm} key={p.key} v={saldo(i)} />)}
+                <SaldoTd fm={fm} v={periods.reduce((a, p) => a + ownSaldoIn(anoKey, p.key), 0)} total />
               </tr>
             </tfoot>
           </table>
@@ -775,7 +828,8 @@ export default function Planilha() {
         const p = periods[cellSheet.pIdx];
         return (
           <CellSheet key={`${cellSheet.item}-${p.key}`} {...cellSheet} period={p} ano={ano} sec={sectionOf(cellSheet.tipo)} isLast={cellSheet.pIdx === P - 1} lastLabel={periods[P - 1].short}
-            value={raw(p.key, cellSheet.item)} checked={isChecked(p.key, cellSheet.item)} note={nota(p.key, cellSheet.item)} card={cardOfItem(cellSheet.item)} quinz={quinz}
+            value={raw(p.key, cellSheet.item)} checked={isChecked(p.key, cellSheet.item)} note={nota(p.key, cellSheet.item)}
+            fmt={fmtOf(p.key, cellSheet.item)} onFormat={(f) => setFormat(p.key, cellSheet.item, f)} card={cardOfItem(cellSheet.item)} quinz={quinz}
             onClose={() => setCellSheet(null)}
             onSave={({ value, checked, note }) => {
               commitValor(p.key, cellSheet.item, value);
@@ -805,8 +859,8 @@ function Kpi({ label, value, done, doneLabel, color, icon }) {
   );
 }
 
-function SaldoTd({ v, total }) {
-  return <td className={`num ${total ? 'col-total' : ''} ${v < 0 ? 'neg' : v > 0 ? 'pos' : 'zero'}`}>{fmtBRL(v)}</td>;
+function SaldoTd({ v, total, fm = fmtBRL }) {
+  return <td className={`num ${total ? 'col-total' : ''} ${v < 0 ? 'neg' : v > 0 ? 'pos' : 'zero'}`}>{fm(v)}</td>;
 }
 
 function moveFocus(e, dir) {
@@ -817,10 +871,15 @@ function moveFocus(e, dir) {
   if (next) { next.focus(); next.select(); } else e.target.blur();
 }
 
-function Cell({ value, checked, note, tint, isNow, sec, col, onCard, onChange, onCommit, onToggle, onMenu, item, mes }) {
+function Cell({ value, checked, note, tint, isNow, sec, col, onCard, onChange, onCommit, onToggle, onMenu, item, mes, fmt, tool, onToolDown, onToolEnter }) {
   const lp = useLongPress(onMenu);
+  const style = {};
+  if (tint) style['--tint'] = tint;
+  if (fmt?.bg) style['--fill'] = fmt.bg;
   return (
-    <td className={`cell ${checked ? 'is-checked' : ''} ${note ? 'has-note' : ''} ${isNow ? 'is-now' : ''}`} style={tint ? { '--tint': tint } : undefined} {...lp}>
+    <td className={`cell ${checked ? 'is-checked' : ''} ${note ? 'has-note' : ''} ${isNow ? 'is-now' : ''} ${fmt?.bg ? 'filled' : ''} ${fmt?.b ? 'bold' : ''}`} style={style} {...lp}>
+      {tool && <button className={`cell-tool tool-${tool}`} onMouseDown={(e) => { e.preventDefault(); onToolDown(); }} onMouseEnter={onToolEnter}
+        onTouchStart={(e) => { e.preventDefault(); onToolDown(); }} aria-label={tool === 'pintar' ? `Pintar ${item} em ${mes}` : `Anotar em ${item}, ${mes}`} title={note || undefined} />}
       <button className="cell-check" onClick={onToggle} aria-label={checked ? `Desmarcar ${item} em ${mes}` : `Marcar ${item} em ${mes} como ${sec.feito}`} title={checked ? 'Desmarcar' : `Marcar como ${sec.feito}`}>
         {checked && <Check size={11} strokeWidth={3.5} />}
       </button>
@@ -964,7 +1023,7 @@ function ItemSheet({ tipo, item, sections, color, list, period, ano, lastLabel, 
   );
 }
 
-function CellSheet({ item, period, ano, sec, value, checked, note, card, isLast, lastLabel, quinz, onClose, onSave, onRepeat, onParcelar, onItemOptions }) {
+function CellSheet({ item, period, ano, sec, value, checked, note, fmt, onFormat, card, isLast, lastLabel, quinz, onClose, onSave, onRepeat, onParcelar, onItemOptions }) {
   const [v, setV] = useState(value);
   const [c, setC] = useState(checked);
   const [n, setN] = useState(note);
@@ -995,6 +1054,13 @@ function CellSheet({ item, period, ano, sec, value, checked, note, card, isLast,
             <span>{c ? `Marcado como ${sec?.feito}` : `Marcar como ${sec?.feito}`}</span>
           </button>
           <Field label="Anotação"><textarea className="input" rows={3} placeholder="Ex: pago no cartão, crédito em Out, vence dia 10…" value={n} onChange={(e) => setN(e.target.value)} /></Field>
+          <Field label="Cor da célula">
+            <div className="paint-palette">
+              {PINTURAS.map((c) => <button type="button" key={c} className={`paint-sw ${fmt?.bg === c ? 'on' : ''}`} style={{ '--fill': c }} onClick={() => onFormat({ ...(fmt || {}), bg: fmt?.bg === c ? undefined : c })} aria-label={`Cor ${c}`} />)}
+              <button type="button" className={`tool-btn sm ${fmt?.b ? 'on' : ''}`} onClick={() => onFormat({ ...(fmt || {}), b: !fmt?.b || undefined })} title="Negrito"><Bold size={15} /></button>
+              {(fmt?.bg || fmt?.b) && <button type="button" className="tool-btn sm" onClick={() => onFormat(null)}><Eraser size={15} /><span>Limpar</span></button>}
+            </div>
+          </Field>
           {!isLast && <button type="button" className="btn btn-ghost btn-sm" onClick={() => { onSave({ value: v, checked: c, note: n }); onRepeat(v); }}><Repeat size={15} /> Salvar e repetir até {lastLabel}</button>}
         </>}
       </div>
