@@ -43,6 +43,10 @@ export default function Planilha() {
   const [pIdxRaw, setPIdx] = useState(() => currentPeriodIndex(settings));
   const pIdx = Math.min(pIdxRaw, P - 1);
   const [collapsed, setCollapsed] = useState({});
+  const [mobView, setMobViewState] = useState(() => localStorage.getItem('fin_pl_mob') || 'mes');
+  const setMobView = (v) => { setMobViewState(v); try { localStorage.setItem('fin_pl_mob', v); } catch { /* */ } };
+  const [openMes, setOpenMes] = useState(null); // índice do mês aberto em "Por mês"
+  const [openItem, setOpenItem] = useState(null); // item aberto em "Por item"
   // No celular as seções começam fechadas (abre só a que tocar); no computador começam abertas
   const isCollapsed = (k) => collapsed[k] ?? !isDesktop;
   const toggleCollapsed = (k) => setCollapsed((c) => ({ ...c, [k]: !(c[k] ?? !isDesktop) }));
@@ -516,7 +520,9 @@ export default function Planilha() {
   const shownMonths = MESES.slice(blockStart, blockStart + blockLen);
   const NC = shown.length;
   // No computador/tablet tudo é tabela (inclusive o mês); no celular o mês vira lista de cartões
-  const isTable = view !== 'mes' || isDesktop || focus;
+  // Celular em Trimestre/Semestre/Ano: leitura vertical (Por mês / Por item) em vez da grade
+  const mobileBlock = !isDesktop && view !== 'mes' && !focus;
+  const isTable = (view !== 'mes' || isDesktop || focus) && !mobileBlock;
   const single = view === 'mes' && !quinz; // mês mensal: uma coluna só, sem coluna "Total" repetida
   const blockLabel = view === 'mes' ? `${isDesktop ? MESES_LONGOS[curMes] : MESES[curMes]} ${ano}` : view === 'tri' ? `${triIdx + 1}º tri ${ano}` : view === 'sem' ? `${semIdx + 1}º sem ${ano}` : `${ano}`;
   const stepBlock = (d) => {
@@ -598,6 +604,131 @@ export default function Planilha() {
   const compact = focus || (fitOn && NC > 6); // muitas colunas: números sem "R$" para caber mais
   const fm = compact ? fmtNum : fmtBRL;
 
+  // ---------- Celular: valores de um item em um mês (1 ou 2 quinzenas) ----------
+  const renderMiniCells = (s, it, pis) => (
+    <span className="mq-cells">
+      {pis.map(({ p, i }) => {
+        const c = isChecked(p.key, it);
+        const inv = cardByInvoice(it);
+        return (
+          <span key={p.key} className={`mq-cell ${c ? 'on' : ''} ${ano === curYear && i === curP ? 'now' : ''}`} style={{ '--sec': s.color }}>
+            <button className="mq-check" onClick={() => toggleCheck(p.key, it)} aria-label={c ? `Desmarcar ${it} em ${p.short}` : `Confirmar ${it} em ${p.short}`}>{c && <Check size={11} strokeWidth={3.5} />}</button>
+            {inv && lockedInvoice(it)
+              ? <button className="mq-input cell-locked" onClick={() => abrirFatura(inv, p)}>{raw(p.key, it) || '0,00'}</button>
+              : <input className="mq-input num" inputMode="decimal" placeholder="0,00" value={raw(p.key, it)} onChange={(e) => setRaw(p.key, it, e.target.value)}
+                onFocus={(e) => e.target.select()} onBlur={(e) => commitValor(p.key, it, e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }}
+                aria-label={`${it} em ${p.long}`} />}
+            {quinz && <small>{p.q}ª</small>}
+          </span>
+        );
+      })}
+    </span>
+  );
+  const monthsOfBlock = shownMonths.map((nome, k) => {
+    const mi = blockStart + k;
+    const pis = shown.filter(({ p }) => p.mes === mi);
+    const secs = sections.map((s) => ({ ...s, t: pis.reduce((a, { p }) => a + total(p.key, categorias[s.key] || []), 0) })).filter((s) => (categorias[s.key] || []).length);
+    const own = pis.reduce((a, { p }) => a + ownSaldoIn(anoKey, p.key), 0) + (settings.remanescente ? carry[pis[0]?.i || 0] : 0);
+    let done = 0; let all = 0;
+    pis.forEach(({ p }) => allItemNames.forEach((it) => { if (val(p.key, it)) { all += 1; if (isChecked(p.key, it)) done += 1; } }));
+    return { mi, nome, pis, secs, saldo: own, done, all };
+  });
+  const renderMobileBlock = () => (
+    <div className={`mob-block ${quinz ? 'quinz-mob' : ''}`}>
+      <div className="mob-sum">
+        <div><small>Rendas</small><strong className="num inc">{fmtBRL(r.rendas)}</strong></div>
+        <div><small>Despesas</small><strong className="num exp">{fmtBRL(r.gastos)}</strong></div>
+        <div><small>Saldo</small><strong className={`num ${r.saldo < 0 ? 'neg' : 'pos'}`}>{fmtBRL(r.saldo)}</strong></div>
+      </div>
+      <Segmented value={mobView} onChange={setMobView} options={[{ value: 'mes', label: 'Por mês' }, { value: 'item', label: 'Por item' }]} />
+
+      {mobView === 'mes' ? monthsOfBlock.map((m) => {
+        const open = openMes === m.mi;
+        const isNowM = ano === curYear && m.mi === nowM;
+        return (
+          <section key={m.mi} className={`mob-month ${open ? 'open' : ''} ${isNowM ? 'now' : ''}`}>
+            <button className="mob-month-head" onClick={() => setOpenMes(open ? null : m.mi)} aria-expanded={open}>
+              <span className="mm-title"><strong>{MESES_LONGOS[m.mi]}</strong>{isNowM && <em>atual</em>}<small>{m.all ? `${m.done}/${m.all} confirmados` : 'sem valores'}</small></span>
+              <span className={`mm-saldo num ${m.saldo < 0 ? 'neg' : 'pos'}`}>{fmtBRL(m.saldo)}</span>
+              <ChevronDown size={18} className={open ? 'rot' : ''} />
+            </button>
+            <div className="mm-secs">
+              {m.secs.map((s) => <span key={s.key} style={{ '--sec': s.color }}><i>{s.sym || '•'}</i>{s.label}<b className="num">{fmtNum(s.t)}</b></span>)}
+            </div>
+            {m.all > 0 && <div className="mm-bar"><span style={{ width: `${Math.round((m.done / m.all) * 100)}%` }} /></div>}
+            {open && (
+              <div className="mm-body">
+                {sections.map((s) => {
+                  const items = categorias[s.key] || [];
+                  if (!items.length) return null;
+                  return (
+                    <div key={s.key} className="mm-sec" style={{ '--sec': s.color }}>
+                      <span className="mm-sec-title"><span className="sec-sym">{s.sym}</span>{s.label}</span>
+                      {items.map((it) => (
+                        <div key={it} className="mq-row" style={{ '--ic': itemColors[s.key]?.[it] || s.color }}>
+                          <button className="mq-name" onClick={() => setCellSheet({ tipo: s.key, item: it, pIdx: m.pis[0].i })}><span className="dot" />{it}</button>
+                          {renderMiniCells(s, it, m.pis)}
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })}
+                <button className="btn btn-ghost btn-sm" onClick={() => { setPIdx(m.pis[0].i); setView('mes'); }}>Abrir {MESES_LONGOS[m.mi]} na visão Mês</button>
+              </div>
+            )}
+          </section>
+        );
+      }) : sections.map((s) => {
+        const items = categorias[s.key] || [];
+        if (!items.length) return null;
+        const isCol = isCollapsed(s.key);
+        return (
+          <section key={s.key} className="mcard" style={{ '--sec': s.color }}>
+            <header className="mcard-head">
+              <button className="mcard-title" onClick={() => toggleCollapsed(s.key)} aria-expanded={!isCol}>
+                <span className="mcard-ico sec-sym">{s.sym}</span>
+                <span className="mcard-name">{s.label}<small>{items.length} item(ns)</small></span>
+              </button>
+              <strong className="num">{fmtBRL(shown.reduce((a, { p }) => a + total(p.key, items), 0))}</strong>
+            </header>
+            {!isCol && (
+              <ul className="mlist">
+                {items.map((it) => {
+                  const porMes = monthsOfBlock.map((m) => ({ ...m, v: m.pis.reduce((a, { p }) => a + val(p.key, it), 0) }));
+                  const tot = porMes.reduce((a, m) => a + m.v, 0);
+                  const max = Math.max(...porMes.map((m) => Math.abs(m.v)), 1);
+                  const key = `${s.key}|${it}`;
+                  const open = openItem === key;
+                  return (
+                    <li key={it} className={`mi-row ${open ? 'open' : ''}`} style={{ '--ic': itemColors[s.key]?.[it] || s.color }}>
+                      <button className="mi-head" onClick={() => setOpenItem(open ? null : key)} aria-expanded={open}>
+                        <span className="mi-name"><span className="dot" />{it}</span>
+                        <span className="mi-spark" aria-hidden="true">{porMes.map((m) => <i key={m.mi} style={{ height: `${Math.max(6, (Math.abs(m.v) / max) * 100)}%`, opacity: m.v ? 1 : 0.25 }} />)}</span>
+                        <strong className="num">{fmtNum(tot)}</strong>
+                      </button>
+                      {open && (
+                        <div className="mi-body">
+                          {porMes.map((m) => (
+                            <div key={m.mi} className="mq-row">
+                              <span className="mq-name static">{MESES_LONGOS[m.mi]}</span>
+                              {renderMiniCells(s, it, m.pis)}
+                            </div>
+                          ))}
+                          <button className="btn btn-ghost btn-sm" onClick={() => setItemSheet({ tipo: s.key, item: it })}>Opções do item</button>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        );
+      })}
+      <p className="table-hint">Toque no mês ou no item para ver e editar os valores · a bolinha marca como confirmado</p>
+    </div>
+  );
+
   return (
     <div className={`page ${isTable ? 'page-fill' : ''} ${fitOn && !focus ? 'flow' : ''} ${view === 'mes' ? 'view-mes' : ''} ${focus ? 'focus-mode' : ''}`}>
       {focus && (
@@ -673,7 +804,7 @@ export default function Planilha() {
       {totalItems === 0 ? (
         <Empty icon="🧾" title="Sua planilha está vazia" text="Comece adicionando suas rendas e contas fixas — salário, aluguel, internet… Depois é só marcar o que já foi pago."
           action={<button className="btn btn-primary" onClick={() => setAddItem({ tipo: 'Rendas' })}><Plus size={16} /> Adicionar primeiro item</button>} />
-      ) : !isTable ? (
+      ) : mobileBlock ? renderMobileBlock() : !isTable ? (
         <div className="month-view">
           {quinz && (
             <Segmented value={String(periods[pIdx].q)} onChange={(q) => setPIdx(curMes * 2 + Number(q) - 1)} options={[{ value: '1', label: '1ª quinzena' }, { value: '2', label: '2ª quinzena' }]} />
