@@ -35,7 +35,6 @@ export default function Contas() {
           {grupos.map((g) => {
             const members = membersOf(g.id);
             const exps = sharedExpenses.filter((e) => e.grupo_id === g.id);
-            const pend = exps.filter((e) => !e.is_settled);
             const bal = myNet(calcBalances(exps, members.map((m) => m.username)), loggedUser);
             return (
               <button key={g.id} className="group-card" style={{ '--g': g.cor || 'var(--brand)' }} onClick={() => setOpenId(g.id)}>
@@ -45,9 +44,9 @@ export default function Contas() {
                   <AvatarStack users={members} size={22} />
                 </span>
                 <span className={`group-bal ${bal > 0.005 ? 'pos' : bal < -0.005 ? 'neg' : 'zero'}`}>
-                  <small>{bal > 0.005 ? 'Te devem' : bal < -0.005 ? 'Você deve' : pend.length ? 'Equilibrado' : 'Tudo quitado'}</small>
+                  <small>{bal > 0.005 ? 'Te devem' : bal < -0.005 ? 'Você deve' : 'Tudo certo'}</small>
                   {Math.abs(bal) > 0.005 && <strong className="num">{fmtBRL(Math.abs(bal))}</strong>}
-                  <small className="muted">{pend.length} pendente(s)</small>
+                  <small className="muted">{exps.filter((e) => expDateISO(e).slice(0, 7) === todayISO().slice(0, 7) && !(e.categoria === '__pagamento' || (e.title || '').startsWith('💸'))).length} lançamento(s) no mês</small>
                 </span>
               </button>
             );
@@ -60,42 +59,60 @@ export default function Contas() {
   );
 }
 
+// Pagamentos entre pessoas ficam guardados como lançamentos especiais (histórico / extrato)
+const PAY_CAT = '__pagamento';
+const isPayment = (e) => e.categoria === PAY_CAT || (e.title || '').startsWith('💸');
+const payTo = (e) => (e.split_mode || '').startsWith('100_') ? e.split_mode.slice(4) : '';
+
 function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet }) {
   const { sharedExpenses, setSharedExpenses, loggedUser, userName, fullName } = useApp();
   const toast = useToast();
   const confirm = useConfirm();
-  const [filter, setFilter] = useState('pendentes');
+  const [period, setPeriod] = useState('atual'); // atual | anteriores | tudo
   const [catFilter, setCatFilter] = useState('');
   const [subFilter, setSubFilter] = useState('');
   const pickCat = (id) => { setCatFilter(catFilter === id ? '' : id); setSubFilter(''); };
   const [q, setQ] = useState('');
   const [expSheet, setExpSheet] = useState(null); // {} | { exp }
-  const [settleOpen, setSettleOpen] = useState(false);
-  const [catsOpen, setCatsOpen] = useState(null); // null | { focus?: catId }
+  const [paySheet, setPaySheet] = useState(null); // {} | { pay }
+  const [catsOpen, setCatsOpen] = useState(null);
 
   const cats = catsOf(grupo);
   const usernames = members.map((m) => m.username);
   const exps = useMemo(() => sharedExpenses.filter((e) => e.grupo_id === grupo.id)
     .sort((a, b) => expDateISO(b).localeCompare(expDateISO(a)) || b.id - a.id), [sharedExpenses, grupo.id]);
-  const pend = exps.filter((e) => !e.is_settled);
   const net = calcBalances(exps, usernames);
   const bal = myNet(net, loggedUser);
   const transfers = simplify(net);
-  const totalPend = pend.reduce((a, e) => a + Number(e.amount), 0);
 
-  const byStatus = exps.filter((e) => (filter === 'todas' || (filter === 'pendentes' ? !e.is_settled : e.is_settled))
-    && (!q || `${e.title} ${e.description || ''}`.toLowerCase().includes(q.toLowerCase())));
+  const thisMonth = todayISO().slice(0, 7);
+  const inPeriod = (e) => {
+    const m = expDateISO(e).slice(0, 7);
+    return period === 'tudo' || (period === 'atual' ? m === thisMonth : m < thisMonth);
+  };
   const lab = (e) => labelOf(grupo, e.categoria);
-  const shown = byStatus.filter((e) => (!catFilter || lab(e).key === catFilter) && (!subFilter || lab(e).subKey === subFilter));
-  const usedCats = cats.filter((c) => byStatus.some((e) => lab(e).key === c.id));
+  const matchQ = (e) => !q || `${e.title} ${e.description || ''} ${lab(e).cat.nome} ${lab(e).subName}`.toLowerCase().includes(q.toLowerCase());
+  const periodItems = exps.filter((e) => inPeriod(e) && matchQ(e));
+  const periodExps = periodItems.filter((e) => !isPayment(e));
+  const periodPays = periodItems.filter(isPayment);
+  const shown = periodItems.filter((e) => (!catFilter || (!isPayment(e) && lab(e).key === catFilter)) && (!subFilter || lab(e).subKey === subFilter));
+
+  const usedCats = cats.filter((c) => periodExps.some((e) => lab(e).key === c.id));
   const catTotals = usedCats.map((c) => {
-    const inCat = byStatus.filter((e) => lab(e).key === c.id);
+    const inCat = periodExps.filter((e) => lab(e).key === c.id);
     const subs = {};
     inCat.forEach((e) => { const l = lab(e); if (!l.subName) return; subs[l.subKey] = subs[l.subKey] || { key: l.subKey, nome: l.subName, total: 0 }; subs[l.subKey].total += Number(e.amount); });
     return { ...c, total: inCat.reduce((a, e) => a + Number(e.amount), 0), subTotals: Object.values(subs).sort((a, b) => b.total - a.total) };
   }).sort((a, b) => b.total - a.total);
   const activeCat = catTotals.find((c) => c.id === catFilter);
   const catMax = catTotals[0]?.total || 1;
+  const totalGeral = periodExps.reduce((a, e) => a + Number(e.amount), 0);
+  const totalPagos = periodPays.reduce((a, e) => a + Number(e.amount), 0);
+  const myShare = (e) => {
+    const parts = participantes(e, usernames);
+    return parts.some((p) => sameUser(p, loggedUser)) ? Number(e.amount) / parts.length : 0;
+  };
+  const minhaParte = periodExps.reduce((a, e) => a + myShare(e), 0);
 
   const byMonth = [];
   shown.forEach((e) => {
@@ -103,28 +120,20 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
     const key = iso.slice(0, 7);
     let g = byMonth.find((x) => x.key === key);
     if (!g) { g = { key, label: `${MESES_LONGOS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`, items: [], total: 0 }; byMonth.push(g); }
-    g.items.push(e); g.total += Number(e.amount);
+    g.items.push(e); if (!isPayment(e)) g.total += Number(e.amount);
   });
 
-  const persist = async (id, patch) => {
-    setSharedExpenses((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)));
-    const { error } = await supabase.from('shared_expenses').update(patch).eq('id', id);
-    if (error) toast('Não consegui salvar no servidor. Tente de novo.', { type: 'error' });
-  };
-  const toggleSettled = (e) => {
-    persist(e.id, { is_settled: !e.is_settled });
-    toast(e.is_settled ? `"${e.title}" voltou para pendentes.` : `"${e.title}" quitada.`, { action: { label: 'Desfazer', onClick: () => persist(e.id, { is_settled: e.is_settled }) } });
-  };
   const splitLabel = (e) => {
     const m = e.split_mode || '50_50';
     if (m === '100') return 'só os outros';
     if (m.startsWith('100_')) return `só ${userName(m.slice(4)).toLowerCase() === 'você' ? 'você' : userName(m.slice(4))}`;
     return `÷ ${usernames.length || 1}`;
   };
-  const myShare = (e) => {
-    const parts = participantes(e, usernames);
-    return parts.some((p) => sameUser(p, loggedUser)) ? Number(e.amount) / parts.length : 0;
-  };
+
+  // quem deve para quem (para sugerir no pagamento)
+  const myDebt = transfers.find((t) => sameUser(t.from, loggedUser));
+  const owedToMe = transfers.find((t) => sameUser(t.to, loggedUser));
+  const periodLabel = period === 'atual' ? MESES_LONGOS[Number(thisMonth.slice(5, 7)) - 1] : period === 'anteriores' ? 'Meses anteriores' : 'Todo o período';
 
   return (
     <div className="page">
@@ -144,32 +153,27 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
 
       <div className={`balance-hero ${bal > 0.005 ? 'state-pos' : bal < -0.005 ? 'state-neg' : ''}`} style={{ '--g': grupo.cor || 'var(--brand)' }}>
         <div className="bh-main">
-          <span>{bal > 0.005 ? 'Você tem a receber' : bal < -0.005 ? 'Você deve' : 'Seu saldo'}</span>
+          <span>{bal > 0.005 ? (members.length === 2 ? `${userName(owedToMe?.from || '')} te deve` : 'Você tem a receber') : bal < -0.005 ? (members.length === 2 ? `Você deve a ${userName(myDebt?.to || '')}` : 'Você deve') : 'Seu saldo'}</span>
           <strong className="num">{Math.abs(bal) > 0.005 ? fmtBRL(Math.abs(bal)) : 'Tudo certo 🎉'}</strong>
-          <small>{pend.length} pendente(s) · {fmtBRL(totalPend)} em aberto no grupo</small>
+          <small>Saldo considerando todos os lançamentos e pagamentos</small>
         </div>
-        {transfers.length > 0 && (
+        {members.length > 2 && transfers.length > 0 && (
           <ul className="transfers">
             {transfers.map((t, i) => (
               <li key={i}>
                 <Avatar name={fullName(t.from)} username={t.from} size={24} />
-                <span className="tr-text"><strong>{userName(t.from)}</strong> paga <strong>{userName(t.to)}</strong></span>
-                <ArrowRight size={14} className="muted" />
+                <span className="tr-text"><strong>{userName(t.from)}</strong> → <strong>{userName(t.to)}</strong></span>
                 <strong className="num">{fmtBRL(t.amount)}</strong>
               </li>
             ))}
           </ul>
         )}
-        {pend.length > 0 && <button className="btn btn-on-brand" onClick={() => setSettleOpen(true)}><HandCoins size={16} /> Acertar contas</button>}
+        {transfers.length > 0 && <button className="btn btn-on-brand" onClick={() => setPaySheet({})}><HandCoins size={16} /> Registrar pagamento</button>}
       </div>
 
-      {grupo.categorias === undefined && <SqlHelp compact />}
-
       <div className="filters">
-        <Segmented value={filter} onChange={setFilter} options={[
-          { value: 'pendentes', label: 'Em aberto', badge: pend.length || null },
-          { value: 'quitadas', label: 'Quitadas' },
-          { value: 'todas', label: 'Todas' },
+        <Segmented value={period} onChange={(v) => { setPeriod(v); setCatFilter(''); setSubFilter(''); }} options={[
+          { value: 'atual', label: 'Mês atual' }, { value: 'anteriores', label: 'Meses anteriores' }, { value: 'tudo', label: 'Tudo' },
         ]} />
         <div className="search"><Search size={16} /><input placeholder="Buscar…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       </div>
@@ -184,7 +188,6 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
           ))}
         </div>
       )}
-
       {activeCat?.subTotals.length > 0 && (
         <div className="chip-scroll sub-chips">
           <span className="muted small">{activeCat.icone} {activeCat.nome}:</span>
@@ -194,16 +197,59 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
       )}
 
       <div className="contas-layout">
+        <aside className="cat-summary">
+          <h3>Resumo · {periodLabel}</h3>
+          <div className="sum-grid">
+            <div><small>Total de gastos</small><strong className="num">{fmtBRL(totalGeral)}</strong></div>
+            <div><small>Sua parte</small><strong className="num">{fmtBRL(minhaParte)}</strong></div>
+            <div><small>Pagamentos</small><strong className="num">{fmtBRL(totalPagos)}</strong></div>
+          </div>
+          {catTotals.length > 0 && <span className="field-label sum-sub">Por categoria</span>}
+          <ul>
+            {catTotals.map((c) => (
+              <li key={c.id}>
+                <button className={catFilter === c.id && !subFilter ? 'on' : ''} onClick={() => pickCat(c.id)}>
+                  <span className="rank-top"><span>{c.icone} {c.nome}</span><span className="num">{fmtBRL(c.total)} <small className="muted">{totalGeral ? Math.round((c.total / totalGeral) * 100) : 0}%</small></span></span>
+                  <span className="rank-bar"><span style={{ width: `${(c.total / catMax) * 100}%`, background: c.cor }} /></span>
+                </button>
+                {c.subTotals.length > 0 && (
+                  <ul className="sub-totals">
+                    {c.subTotals.map((sb) => (
+                      <li key={sb.key}><button className={subFilter === sb.key ? 'on' : ''} onClick={() => { setCatFilter(c.id); setSubFilter(subFilter === sb.key ? '' : sb.key); }}><span>{sb.nome}</span><span className="num">{fmtBRL(sb.total)}</span></button></li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        </aside>
+
         <div className="contas-main">
           {shown.length === 0 ? (
-            <Empty icon={filter === 'pendentes' && !q ? '✨' : '🔎'} title={q || catFilter ? 'Nada encontrado' : filter === 'pendentes' ? 'Nada em aberto' : 'Nenhum gasto aqui'}
-              text={filter === 'pendentes' && !q ? 'Lance o próximo gasto do grupo quando ele aparecer.' : undefined}
-              action={!q && filter === 'pendentes' && <button className="btn btn-primary" onClick={() => setExpSheet({})}><Plus size={16} /> Lançar gasto</button>} />
+            <Empty icon={q || catFilter ? '🔎' : '🧾'} title={q || catFilter ? 'Nada encontrado' : period === 'atual' ? 'Nenhum lançamento este mês' : 'Nenhum lançamento aqui'}
+              text={!q && period === 'atual' ? 'Lance o próximo gasto do grupo quando ele aparecer.' : undefined}
+              action={!q && period === 'atual' && <button className="btn btn-primary" onClick={() => setExpSheet({})}><Plus size={16} /> Lançar gasto</button>} />
           ) : byMonth.map((g) => (
             <section key={g.key} className="exp-month">
-              <header><span>{g.label}</span><span className="num muted">{fmtBRL(g.total)}</span></header>
+              <header><span>{g.label}</span><span className="num muted">{fmtBRL(g.total)} em gastos</span></header>
               <ul className="exp-list">
                 {g.items.map((e) => {
+                  if (isPayment(e)) {
+                    const to = payTo(e);
+                    return (
+                      <li key={e.id} className="exp-row pay-row">
+                        <button className="exp-main" onClick={() => setPaySheet({ pay: e })}>
+                          <span className="exp-cat pay-ico">💸</span>
+                          <span className="exp-text">
+                            <strong>{sameUser(e.paid_by, loggedUser) ? 'Você' : userName(e.paid_by)} pagou {sameUser(to, loggedUser) ? 'a você' : userName(to)}</strong>
+                            <small className="exp-catline pay-line">Pagamento · {fmtDataCurta(expDateISO(e))}</small>
+                            {e.description && <small className="exp-desc">{e.description}</small>}
+                          </span>
+                          <span className="exp-amt"><strong className="num pay-amt">{fmtBRL(e.amount)}</strong><small className="muted">abatido do saldo</small></span>
+                        </button>
+                      </li>
+                    );
+                  }
                   const share = myShare(e);
                   const iPaid = sameUser(e.paid_by, loggedUser);
                   const { cat: c, subName } = lab(e);
@@ -220,12 +266,9 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
                         <span className="exp-amt">
                           <strong className="num">{fmtBRL(e.amount)}</strong>
                           {e.is_settled ? <small className="status-pill ok">quitada</small>
-                            : iPaid ? <small className="pos">recebe {fmtBRL(Number(e.amount) - share)}</small>
+                            : iPaid ? <small className="pos">a receber {fmtBRL(Number(e.amount) - share)}</small>
                               : share > 0 ? <small className="neg">sua parte {fmtBRL(share)}</small> : <small className="muted">não participa</small>}
                         </span>
-                      </button>
-                      <button className={`settle-btn ${e.is_settled ? 'on' : ''}`} onClick={() => toggleSettled(e)} aria-label={e.is_settled ? 'Marcar como em aberto' : 'Marcar como quitada'} title={e.is_settled ? 'Quitada — toque para reabrir' : 'Marcar como quitada'}>
-                        {e.is_settled ? <CircleCheck size={22} /> : <Check size={18} />}
                       </button>
                     </li>
                   );
@@ -234,29 +277,6 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
             </section>
           ))}
         </div>
-        {catTotals.length > 0 && (
-          <aside className="cat-summary">
-            <h3>Por categoria</h3>
-            <p className="muted small">{filter === 'pendentes' ? 'Em aberto' : filter === 'quitadas' ? 'Quitadas' : 'Todos os gastos'}</p>
-            <ul>
-              {catTotals.map((c) => (
-                <li key={c.id}>
-                  <button className={catFilter === c.id && !subFilter ? 'on' : ''} onClick={() => pickCat(c.id)}>
-                    <span className="rank-top"><span>{c.icone} {c.nome}</span><span className="num">{fmtBRL(c.total)}</span></span>
-                    <span className="rank-bar"><span style={{ width: `${(c.total / catMax) * 100}%`, background: c.cor }} /></span>
-                  </button>
-                  {c.subTotals.length > 0 && (
-                    <ul className="sub-totals">
-                      {c.subTotals.map((sb) => (
-                        <li key={sb.key}><button className={subFilter === sb.key ? 'on' : ''} onClick={() => { setCatFilter(c.id); setSubFilter(subFilter === sb.key ? '' : sb.key); }}><span>{sb.nome}</span><span className="num">{fmtBRL(sb.total)}</span></button></li>
-                      ))}
-                    </ul>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </aside>
-        )}
       </div>
 
       <button className="fab show-sm" onClick={() => setExpSheet({})} aria-label="Lançar gasto"><Plus size={26} /></button>
@@ -269,10 +289,84 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
           const { error } = await supabase.from('shared_expenses').delete().eq('id', e.id);
           if (error) toast('Erro ao excluir no servidor.', { type: 'error' }); else toast('Gasto excluído.');
         }} />}
-      {settleOpen && <SettleSheet pend={pend} transfers={transfers} onClose={() => setSettleOpen(false)} userName={userName} />}
+      {paySheet && <PaymentSheet pay={paySheet.pay} grupo={grupo} members={members} transfers={transfers} onClose={() => setPaySheet(null)} />}
       {catsOpen && <CategoriesSheet grupo={grupo} focusId={catsOpen.focus} onClose={() => setCatsOpen(null)} />}
       {groupSheet && <GroupSheet grupo={groupSheet.grupo} members={members} onClose={() => setGroupSheet(null)} onDeleted={() => { setGroupSheet(null); onBack(); }} />}
     </div>
+  );
+}
+
+// Registrar pagamento (total ou parcial): vira um lançamento no histórico e abate do saldo
+function PaymentSheet({ pay, grupo, members, transfers, onClose }) {
+  const { loggedUser, setSharedExpenses, userName } = useApp();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const sugestao = transfers.find((t) => sameUser(t.from, loggedUser)) || transfers.find((t) => sameUser(t.to, loggedUser)) || transfers[0];
+  const [from, setFrom] = useState(pay?.paid_by || sugestao?.from || loggedUser);
+  const [to, setTo] = useState(pay ? payTo(pay) : sugestao?.to || members.find((m) => !sameUser(m.username, loggedUser))?.username || '');
+  const devido = transfers.find((t) => sameUser(t.from, from) && sameUser(t.to, to))?.amount || 0;
+  const [valor, setValor] = useState(pay ? fmtNum(pay.amount) : sugestao ? fmtNum(sugestao.amount) : '');
+  const [date, setDate] = useState(pay ? expDateISO(pay) : todayISO());
+  const [nota, setNota] = useState(pay?.description || '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const n = parseUserMoney(valor) || 0;
+  const who = (u) => (sameUser(u, loggedUser) ? 'você' : userName(u));
+  const restante = Math.max(0, devido + (pay && sameUser(pay.paid_by, from) && sameUser(payTo(pay), to) ? Number(pay.amount) : 0) - n);
+
+  const save = async () => {
+    if (!from || !to || sameUser(from, to)) return setError('Escolha quem paga e quem recebe (pessoas diferentes).');
+    if (!(n > 0)) return setError('Informe um valor maior que zero.');
+    setSaving(true);
+    const row = { date: isoToBR(date), title: '💸 Pagamento', description: nota.trim(), amount: n, paid_by: from, split_mode: `100_${to}`, is_settled: false, grupo_id: grupo.id, categoria: PAY_CAT };
+    const write = (r) => (pay ? supabase.from('shared_expenses').update(r).eq('id', pay.id) : supabase.from('shared_expenses').insert([r]));
+    const full = pay ? row : { id: Date.now(), ...row };
+    setSharedExpenses((prev) => (pay ? prev.map((e) => (e.id === pay.id ? { ...e, ...row } : e)) : [full, ...prev]));
+    let { error: err } = await write(full);
+    if (isMissingColumn(err)) { const rest = { ...full }; delete rest.categoria; ({ error: err } = await write(rest)); }
+    setSaving(false);
+    if (err) { toast('Erro ao salvar o pagamento.', { type: 'error' }); if (!pay) setSharedExpenses((prev) => prev.filter((e) => e.id !== full.id)); return; }
+    toast(pay ? 'Pagamento atualizado.' : `Pagamento de ${fmtBRL(n)} registrado.`);
+    onClose();
+  };
+  const del = async () => {
+    if (!(await confirm({ title: 'Excluir este pagamento?', message: 'O valor volta a contar no saldo.', danger: true, confirmLabel: 'Excluir' }))) return;
+    setSharedExpenses((prev) => prev.filter((x) => x.id !== pay.id));
+    await supabase.from('shared_expenses').delete().eq('id', pay.id);
+    toast('Pagamento excluído.');
+    onClose();
+  };
+  const people = members.map((m) => ({ ...m, you: sameUser(m.username, loggedUser) }));
+  return (
+    <Sheet open onClose={onClose} title={pay ? 'Editar pagamento' : 'Registrar pagamento'} subtitle={`${grupo.icone} ${grupo.nome}`}
+      footer={<>
+        {pay && <button className="btn btn-danger-soft mr-auto" onClick={del}><Trash2 size={16} /> Excluir</button>}
+        <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
+        <button className="btn btn-primary" onClick={save} disabled={saving}>{saving && <LoaderCircle size={16} className="spin" />}{pay ? 'Salvar' : 'Registrar'}</button>
+      </>}>
+      <div className="form">
+        <Field label="Quem pagou?"><UserChips users={people} selected={[from]} onToggle={(u) => { setFrom(u); setError(''); }} /></Field>
+        <Field label="Para quem?"><UserChips users={people.filter((p) => !sameUser(p.username, from))} selected={[to]} onToggle={(u) => { setTo(u); setError(''); }} /></Field>
+        <Field label="Quanto?" hint={devido > 0 ? `${who(from)} deve ${fmtBRL(devido)} a ${who(to)} hoje.` : `${who(from)} não deve nada a ${who(to)} agora.`}>
+          <div className="input-affix input-lg"><span className="affix">R$</span><input className="input num" inputMode="decimal" placeholder="0,00" value={valor} onChange={(e) => { setValor(e.target.value); setError(''); }} data-autofocus /></div>
+        </Field>
+        {devido > 0 && !pay && (
+          <div className="chip-wrap">
+            <button type="button" className="chip" onClick={() => setValor(fmtNum(devido))}>Tudo ({fmtBRL(devido)})</button>
+            <button type="button" className="chip" onClick={() => setValor(fmtNum(Math.round(devido * 50) / 100))}>Metade</button>
+          </div>
+        )}
+        {n > 0 && devido > 0 && <p className="pay-info">{restante > 0.005 ? <>Depois deste pagamento ainda ficam <strong>{fmtBRL(restante)}</strong> em aberto.</> : <>Com este pagamento, fica <strong>tudo certo</strong> entre vocês. 🎉</>}</p>}
+        <Field label="Data">
+          <div className="chip-wrap">
+            <button type="button" className={`chip ${date === todayISO() ? 'on' : ''}`} onClick={() => setDate(todayISO())}>Hoje</button>
+            <input className="input input-sm date-chip" type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Data" />
+          </div>
+        </Field>
+        <Field label="Observação (opcional)"><input className="input" placeholder="Ex: Pix, dinheiro…" value={nota} onChange={(e) => setNota(e.target.value)} /></Field>
+        {error && <div className="alert alert-error">{error}</div>}
+      </div>
+    </Sheet>
   );
 }
 
@@ -305,7 +399,7 @@ function ExpenseSheet({ exp, grupo, members, onClose, onDelete, onManageCats }) 
   const [desc, setDesc] = useState(exp?.description || exp?.desc || '');
   const [paidBy, setPaidBy] = useState(exp?.paid_by || meIn?.username || members[0]?.username || loggedUser);
   const [split, setSplit] = useState(exp?.split_mode || '50_50');
-  const [settled, setSettled] = useState(!!exp?.is_settled);
+  const settled = !!exp?.is_settled;
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -430,10 +524,6 @@ function ExpenseSheet({ exp, grupo, members, onClose, onDelete, onManageCats }) 
             {splitOptions.map((o) => <button type="button" key={o.value} className={`chip ${split === o.value ? 'on' : ''}`} onClick={() => setSplit(o.value)}>{o.label}</button>)}
           </div>
         </Field>
-        <button type="button" className={`toggle-row ${settled ? 'on' : ''}`} style={{ '--sec': 'var(--inc)' }} onClick={() => setSettled(!settled)}>
-          <span className="mcheck">{settled && <Check size={14} strokeWidth={3.5} />}</span>
-          <span className="toggle-text"><strong>{settled ? 'Já acertado' : 'Ainda em aberto'}</strong><small>{settled ? 'Não entra no saldo do grupo' : 'Toque se o acerto já foi feito'}</small></span>
-        </button>
         {error && <div className="alert alert-error">{error}</div>}
       </div>
     </Sheet>
@@ -484,7 +574,9 @@ function CategoriesSheet({ grupo, focusId, onClose }) {
   };
   const removeCat = async (c) => {
     if (!(await confirm({ title: `Excluir “${c.nome}”?`, message: 'Os gastos já lançados com ela passam a aparecer em “Outros”.', confirmLabel: 'Excluir', danger: true }))) return;
-    persist((grupo.categorias || []).filter((x) => x.id !== c.id));
+    // as categorias padrão ficam ocultas (dá para restaurar); as criadas pelo grupo são apagadas
+    if (isDefaultCat(c.id)) persist(withCatPatch(grupo, c.id, { hidden: true }));
+    else persist((grupo.categorias || []).filter((x) => x.id !== c.id));
   };
 
   return (
@@ -500,7 +592,7 @@ function CategoriesSheet({ grupo, focusId, onClose }) {
                 <ChevronDown size={16} className={open === c.id ? 'rot' : ''} />
               </button>
               <button className="icon-btn sm" onClick={() => setEditCat({ id: c.id, nome: c.nome, icone: c.icone, cor: c.cor })} aria-label={`Editar ${c.nome}`}><Pencil size={14} /></button>
-              {!isDefaultCat(c.id) && <button className="icon-btn sm" onClick={() => removeCat(c)} aria-label={`Excluir ${c.nome}`}><Trash2 size={14} /></button>}
+              <button className="icon-btn sm" onClick={() => removeCat(c)} aria-label={`Excluir ${c.nome}`}><Trash2 size={14} /></button>
             </div>
             {open === c.id && (
               <div className="cat-admin-body">
@@ -520,6 +612,9 @@ function CategoriesSheet({ grupo, focusId, onClose }) {
           </li>
         ))}
       </ul>
+      {(grupo.categorias || []).some((c) => c.hidden) && (
+        <button className="btn btn-link btn-sm" onClick={() => persist((grupo.categorias || []).map((c) => { const { hidden, ...rest } = c; void hidden; return rest; }))}>Restaurar categorias padrão excluídas</button>
+      )}
       {editCat ? (
         <div className="card-form">
           <div className="ident-row">
@@ -535,59 +630,6 @@ function CategoriesSheet({ grupo, focusId, onClose }) {
       ) : (
         <button className="btn btn-ghost" onClick={() => setEditCat({ nome: '', icone: '🏷️', cor: '#8B5CF6' })}><Plus size={16} /> Nova categoria</button>
       )}
-    </Sheet>
-  );
-}
-
-function SettleSheet({ pend, transfers, onClose, userName }) {
-  const { setSharedExpenses } = useApp();
-  const toast = useToast();
-  const [sel, setSel] = useState(pend.map((e) => e.id));
-  const all = sel.length === pend.length;
-  const apply = async () => {
-    const ids = [...sel];
-    setSharedExpenses((prev) => prev.map((e) => (ids.includes(e.id) ? { ...e, is_settled: true } : e)));
-    onClose();
-    const { error } = await supabase.from('shared_expenses').update({ is_settled: true }).in('id', ids);
-    if (error) { toast('Erro ao salvar no servidor.', { type: 'error' }); return; }
-    toast(`${ids.length} conta(s) quitada(s). 🎉`, {
-      action: {
-        label: 'Desfazer', onClick: async () => {
-          setSharedExpenses((prev) => prev.map((e) => (ids.includes(e.id) ? { ...e, is_settled: false } : e)));
-          await supabase.from('shared_expenses').update({ is_settled: false }).in('id', ids);
-        },
-      },
-    });
-  };
-  return (
-    <Sheet open onClose={onClose} title="Acertar contas" subtitle="Depois de pagar, marque como quitadas"
-      footer={<><button className="btn btn-ghost" onClick={onClose}>Cancelar</button><button className="btn btn-primary" disabled={!sel.length} onClick={apply}><Check size={16} /> Quitar {sel.length}</button></>}>
-      {transfers.length > 0 && (
-        <div className="settle-summary">
-          <span className="field-label">Para zerar tudo</span>
-          {transfers.map((t, i) => (
-            <div key={i} className="settle-line"><span><strong>{userName(t.from)}</strong> → <strong>{userName(t.to)}</strong></span><strong className="num">{fmtBRL(t.amount)}</strong></div>
-          ))}
-        </div>
-      )}
-      <div className="settle-head">
-        <span className="field-label">Contas que serão quitadas</span>
-        <button className="btn btn-link btn-sm" onClick={() => setSel(all ? [] : pend.map((e) => e.id))}>{all ? 'Desmarcar todas' : 'Marcar todas'}</button>
-      </div>
-      <ul className="settle-list">
-        {pend.map((e) => {
-          const on = sel.includes(e.id);
-          return (
-            <li key={e.id}>
-              <label className={on ? 'on' : ''}>
-                <input type="checkbox" className="cbx" checked={on} onChange={() => setSel(on ? sel.filter((x) => x !== e.id) : [...sel, e.id])} />
-                <span className="exp-text"><strong>{e.title}</strong><small>{userName(e.paid_by)} pagou · {e.date}</small></span>
-                <strong className="num">{fmtBRL(e.amount)}</strong>
-              </label>
-            </li>
-          );
-        })}
-      </ul>
     </Sheet>
   );
 }

@@ -1059,3 +1059,104 @@ body { font-weight: 500; }
 
 /* topo */
 .topbar-titles h1 { font-weight: 800; font-size: 1.25rem; }
+
+/* =====================================================================
+   PLANILHA NO VISUAL ORIGINAL — grade com bordas, valores centralizados,
+   nome do item em "pílula" colorida, SELECIONAR na faixa da seção
+   ===================================================================== */
+.ptable { font-size: 13.5px; }
+.ptable col.c-item { width: 230px; }
+.ptable col.c-mes { width: 120px; }
+.ptable.quinz col.c-mes { width: 108px; }
+.ptable th, .ptable td { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.ptable th:last-child, .ptable td:last-child { border-right: 0; }
+.ptable .sticky-col { border-right: 2px solid var(--line-2); }
+.ptable thead th { height: 54px; font-size: 11.5px; letter-spacing: .06em; box-shadow: 0 4px 10px rgba(0,0,0,.04); }
+.ptable.quinz .head-months th { height: 36px; }
+.ptable.quinz .head-sub th { top: 36px; height: 30px; }
+.ptable thead th.sticky-col { padding-left: 20px; }
+
+/* seção: faixa com ↗ RENDAS e botão SELECIONAR à direita */
+.sec-row td { height: 58px; }
+.sec-head { height: 58px; padding-left: 14px; }
+.sec-toggle { font-size: 14px; font-weight: 800; }
+.sec-fill { text-align: right; }
+.sec-fill-inner { position: sticky; right: 12px; display: inline-flex; padding-right: 12px; }
+.sel-btn { font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--text-2); border: 1px solid var(--line-2); background: var(--surface); padding: 5px 12px; border-radius: 6px; }
+.sel-btn:hover:not(:disabled) { color: var(--brand-text); border-color: var(--brand); }
+.sel-btn.on { background: var(--neg-soft); color: var(--neg); border-color: transparent; }
+
+/* nome do item numa pílula com a cor do item */
+.item-row td { height: 52px; }
+.item-cell { margin: 0 6px; height: 40px; border-radius: 8px; background: color-mix(in srgb, var(--ic) 13%, var(--surface)); padding: 0 8px 0 6px; }
+.item-row:hover .item-cell { background: color-mix(in srgb, var(--ic) 20%, var(--surface)); }
+.item-row.carry .item-cell { background: transparent; }
+.grip { color: var(--muted); opacity: .5; }
+.item-row:hover .grip { opacity: 1; }
+.item-name:hover { background: transparent; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--ic) 60%, transparent); }
+.item-row:hover td, .item-row:hover .sticky-col { background: var(--surface); }
+
+/* células: valor centralizado, quadradinho à esquerda, sempre na cor da seção */
+.cell-input { text-align: center; padding: 0 8px 0 28px; color: color-mix(in srgb, var(--sec) 80%, var(--text)); font-weight: 600; height: 52px; }
+.cell-input::placeholder { color: var(--muted); opacity: .45; font-weight: 500; }
+.is-checked .cell-input { color: var(--sec); font-weight: 800; }
+.cell-check { left: 9px; width: 16px; height: 16px; border-radius: 4px; }
+.has-note .cell-input { background: rgba(245, 158, 11, .06); }
+.note-flag { border-width: 0 10px 10px 0; }
+.cell[style*='--tint']:not(.filled) { background: var(--surface); }
+
+/* totais e saldo como antes */
+.total-row td { height: 46px; font-size: 13.5px; text-align: center; }
+.total-row td.num, .falta-row td.num, .saldo-row td.num { text-align: center; }
+.total-label { padding-left: 22px; font-size: 12px; }
+.saldo-row td { height: 56px; }
+.saldo-row:not(.saldo-sub) td { font-size: 15.5px; font-weight: 800; }
+.saldo-row:not(.saldo-sub) .sticky-col .total-label { font-size: 13px; color: var(--text); }
+.ptable td.num { text-align: center; }
+.col-total { text-align: center; }
+
+/* tela cheia: sem cortar nada, a tabela inteira é reduzida para caber */
+.focus-mode .sheet-table-wrap { overflow: auto; }
+
+.focus-mode .ptable col.c-item { width: 200px; }
+.focus-mode .ptable.quinz col.c-mes { width: 96px; }
+.focus-mode .ptable col.c-mes { width: 108px; }
+
+/* ============ Contas: extrato, resumo e pagamentos ============ */
+.contas-layout { grid-template-columns: 1fr; }
+@media (min-width: 1100px) { .contas-layout { grid-template-columns: 300px 1fr; } }
+.sum-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin: 10px 0 12px; }
+@media (min-width: 1100px) { .sum-grid { grid-template-columns: 1fr; } }
+.sum-grid div { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; }
+.sum-grid div:first-child { background: var(--brand-softer); border-color: color-mix(in srgb, var(--brand) 30%, var(--line)); }
+.sum-grid small { font-size: 11.5px; font-weight: 700; color: var(--muted); }
+.sum-grid strong { font-size: 16px; font-weight: 800; }
+.sum-sub { display: block; margin-bottom: 4px; }
+.cat-summary h3 { font-size: 15px; }
+.pay-row { background: color-mix(in srgb, #3B82F6 5%, var(--surface)); }
+.pay-ico { background: color-mix(in srgb, #3B82F6 16%, var(--surface)) !important; }
+.pay-line { color: #2563EB !important; }
+.pay-amt { color: #2563EB; }
+:root[data-theme='dark'] .pay-line, :root[data-theme='dark'] .pay-amt { color: #60A5FA !important; }
+
+/* ============ Eventos: navegação em 2 níveis + grade alinhada ============ */
+.toolbar-sub { margin-top: -4px; justify-content: space-between; }
+.toolbar-sub .step-group { margin-left: auto; }
+@media (max-width: 719px) {
+  .toolbar-sub { flex-wrap: wrap; gap: 8px; }
+  .toolbar-sub .segmented { flex: 1 1 100%; }
+  .toolbar-sub .segmented button { flex: 1; }
+  .toolbar-sub .step-group { margin-left: 0; flex: 1 1 100%; display: flex; gap: 6px; min-width: 0; }
+  .toolbar-sub .step-group .stepper { flex: 1; min-width: 0; }
+  .toolbar-sub .stepper-label { min-width: 0 !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .page > .toolbar:first-child { flex-wrap: wrap; row-gap: 8px; }
+  .page > .toolbar:first-child .segmented { flex: 1 1 auto; min-width: 0; }
+  .page > .toolbar:first-child .segmented button { flex: 1; padding-inline: 8px; }
+  .page > .toolbar:first-child .toolbar-end { margin-left: auto; flex-shrink: 0; }
+}
+.tg-scroll { scrollbar-gutter: stable; }
+.tg-head, .tg-allday { scrollbar-gutter: stable; overflow: hidden; }
+
+.pay-info { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); font-size: 13.5px; color: var(--text-2, var(--muted)); }
+.balance-hero .btn-on-brand { justify-self: end; width: auto; min-width: 220px; }
+@media (max-width: 719px) { .balance-hero .btn-on-brand { width: 100%; justify-self: stretch; } }

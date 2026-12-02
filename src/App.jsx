@@ -303,11 +303,11 @@ function Shell({ session, setSession, onLogout }) {
 
   const syncPill = () => {
     if (loadState === 'loading') return <span className="sync sync-saving"><LoaderCircle size={14} className="spin" /> Carregando</span>;
-    if (loadState === 'cached') return <span className="sync sync-saving"><LoaderCircle size={14} className="spin" /> Atualizando</span>;
+    if (loadState === 'cached') return null;
     if (loadState === 'cached-error') return <button className="sync sync-error" onClick={() => loadUserData()}><CloudOff size={14} /> Offline · tentar</button>;
     if (saveState === 'error') return <button className="sync sync-error" onClick={() => saveNow(data)}><CloudOff size={14} /> Não salvo · tentar</button>;
-    if (saveState === 'saving' || saveState === 'dirty') return <span className="sync sync-saving"><LoaderCircle size={14} className="spin" /> Salvando</span>;
-    return <span className="sync sync-ok"><Cloud size={14} /> Salvo</span>;
+    if (saveState === 'saving') return <span className="sync sync-saving" title="Salvando"><LoaderCircle size={14} className="spin" /></span>;
+    return null; // salvo: não precisa mostrar nada
   };
 
   return (

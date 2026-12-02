@@ -53,6 +53,10 @@ export default function Planilha() {
   const [configOpen, setConfigOpen] = useState(false);
   const [focus, setFocus] = useState(false);
   const [tool, setTool] = useState(null); // null | 'pintar'
+  // Tela cheia: reduz a tabela inteira (como o zoom do Excel) até todas as colunas caberem
+  const wrapRef = useRef(null);
+  const tableRef = useRef(null);
+  const [zoom, setZoom] = useState(1);
   const [brush, setBrush] = useState({ bg: PINTURAS[0], b: false, erase: false });
   const painting = useRef(false);
   useEffect(() => {
@@ -482,6 +486,21 @@ export default function Planilha() {
   };
   const blockToday = () => { setAno(curYear); setTriIdx(Math.floor(nowM / 3)); setSemIdx(Math.floor(nowM / 6)); };
   const r = resumo(view === 'mes' ? [pIdx] : shown.map((x) => x.i));
+  useEffect(() => {
+    if (!focus) return;
+    const fitNow = () => {
+      const w = wrapRef.current; const t = tableRef.current;
+      if (!w || !t) return;
+      t.style.zoom = 1;
+      const natural = t.scrollWidth;
+      const avail = w.clientWidth - 2;
+      t.style.zoom = '';
+      setZoom(Math.max(0.45, Math.min(1, avail / natural)));
+    };
+    const id = requestAnimationFrame(fitNow);
+    window.addEventListener('resize', fitNow);
+    return () => { cancelAnimationFrame(id); window.removeEventListener('resize', fitNow); };
+  }, [focus, NC, ano, view, settings.periodo, totalItems]);
 
   const stepPeriod = (d) => {
     let i = pIdx + d;
@@ -500,7 +519,7 @@ export default function Planilha() {
     onToolDown: () => { if (tool === 'pintar') { painting.current = true; paintCell(p.key, item); } },
     onToolEnter: () => { if (tool === 'pintar' && painting.current) paintCell(p.key, item); },
   });
-  const compact = focus; // tela cheia sempre encaixa todas as colunas
+  const compact = focus; // tela cheia: números sem "R$" para caber mais
   const fm = compact ? fmtNum : fmtBRL;
 
   return (
@@ -638,8 +657,8 @@ export default function Planilha() {
           <p className="table-hint">Toque no círculo para marcar como pago · toque no nome para anotação, parcelar e opções</p>
         </div>
       ) : (
-        <div className="sheet-table-wrap">
-          <table className={`ptable ${quinz ? 'quinz' : ''} ${compact ? 'fit' : ''} ${tool ? `tooling tooling-${tool}` : ''}`}>
+        <div className="sheet-table-wrap" ref={wrapRef}>
+          <table ref={tableRef} style={focus && zoom < 1 ? { zoom } : undefined} className={`ptable ${quinz ? 'quinz' : ''} ${tool ? `tooling tooling-${tool}` : ''}`}>
             <colgroup>
               <col className="c-item" />
               {shown.map(({ p }) => <col key={p.key} className="c-mes" />)}
@@ -648,13 +667,13 @@ export default function Planilha() {
             <thead>
               {quinz && (
                 <tr className="head-months">
-                  <th className="sticky-col" rowSpan={2}>Item</th>
+                  <th className="sticky-col" rowSpan={2}>Categorias</th>
                   {shownMonths.map((m, k) => <th key={m} colSpan={2} className={ano === curYear && Math.floor(curP / 2) === blockStart + k ? 'is-now' : ''}>{m}</th>)}
                   <th className="col-total" rowSpan={2}>Total</th>
                 </tr>
               )}
               <tr className={quinz ? 'head-sub' : ''}>
-                {!quinz && <th className="sticky-col">Item</th>}
+                {!quinz && <th className="sticky-col">Categorias</th>}
                 {shown.map(({ p, i }) => <th key={p.key} className={ano === curYear && i === curP ? 'is-now' : ''}>{quinz ? `${p.q}ª` : p.short}</th>)}
                 {!quinz && <th className="col-total">Total</th>}
               </tr>
@@ -674,7 +693,13 @@ export default function Planilha() {
                           <button className="icon-btn sm" onClick={() => setSectionSheet(s.key)} aria-label={`Opções de ${s.label}`}><MoreHorizontal size={16} /></button>
                         </div>
                       </td>
-                      <td colSpan={NC + 1} className="sec-fill" />
+                      <td colSpan={NC + 1} className="sec-fill">
+                        <div className="sec-fill-inner">
+                          {selection?.tipo === s.key
+                            ? <button className="sel-btn on" onClick={() => setSelection(null)}>Cancelar seleção</button>
+                            : <button className="sel-btn" onClick={() => setSelection({ tipo: s.key, items: [] })} disabled={!items.length}>Selecionar</button>}
+                        </div>
+                      </td>
                     </tr>
                     {!isCol && s.key === 'Rendas' && settings.remanescente && (
                       <tr className="item-row carry">
@@ -875,7 +900,7 @@ function Cell({ value, checked, note, tint, isNow, sec, col, onCard, onChange, o
       <button className="cell-check" onClick={onToggle} aria-label={checked ? `Desmarcar ${item} em ${mes}` : `Marcar ${item} em ${mes} como ${sec.feito}`} title={checked ? 'Desmarcar' : `Marcar como ${sec.feito}`}>
         {checked && <Check size={11} strokeWidth={3.5} />}
       </button>
-      <input className="cell-input" inputMode="decimal" data-col={col} value={value} placeholder="—" style={{ '--sec': sec.color }}
+      <input className="cell-input" inputMode="decimal" data-col={col} value={value} placeholder="0,00" style={{ '--sec': sec.color }}
         onChange={(e) => onChange(e.target.value)} onFocus={(e) => e.target.select()} onBlur={(e) => onCommit(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); onCommit(e.target.value); moveFocus(e, e.shiftKey ? -1 : 1); }

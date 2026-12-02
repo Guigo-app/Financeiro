@@ -47,6 +47,7 @@ export default function Eventos() {
   const monthEnd = new Date(y, m, daysInMonth(y, m));
   const wStart = weekStart(selDay);
   const wEnd = addDays(wStart, 6);
+  const isCal = mode === 'dia' || mode === 'semana' || mode === 'mes';
   const timeMode = !openList && (mode === 'dia' || mode === 'semana');
   const rangeFrom = timeMode ? wStart : monthStart;
   const rangeTo = timeMode ? wEnd : monthEnd;
@@ -198,15 +199,9 @@ export default function Eventos() {
             </div>
           </>
         ) : (
-          <Segmented value={mode} onChange={setMode} options={[
-            { value: 'dia', label: 'Dia' }, { value: 'semana', label: 'Semana' }, { value: 'mes', label: 'Mês' }, { value: 'agenda', label: 'Agenda' }, { value: 'listas', label: 'Listas' },
+          <Segmented value={isCal ? 'cal' : mode} onChange={(v) => setMode(v === 'cal' ? (localStorage.getItem('fin_ev_cal') || 'mes') : v)} options={[
+            { value: 'cal', label: 'Calendário' }, { value: 'agenda', label: 'Agenda' }, { value: 'listas', label: 'Listas' },
           ]} />
-        )}
-        {!special && (mode !== 'listas' || openList) && (
-          <div className="step-group">
-            <button className="btn btn-ghost btn-today" onClick={goToday}>Hoje</button>
-            <Stepper wide label={stepLabel()} onPrev={() => step(-1)} onNext={() => step(1)} onLabelClick={goToday} />
-          </div>
         )}
         <div className="toolbar-end">
           {!special && <>
@@ -217,6 +212,19 @@ export default function Eventos() {
           {mode === 'listas' && !openList && <button className="btn btn-ghost" onClick={() => setListSheet({})}><Plus size={16} /> Lista</button>}
           <button className="btn btn-primary hide-sm" onClick={() => quickAdd()}><Plus size={16} /> Evento</button>
         </div>
+      {!special && (mode !== 'listas' || openList) && (
+        <div className="toolbar toolbar-sub">
+          {isCal && !openList && (
+            <Segmented value={mode} onChange={(v) => { localStorage.setItem('fin_ev_cal', v); setMode(v); }} options={[
+              { value: 'dia', label: 'Dia' }, { value: 'semana', label: 'Semana' }, { value: 'mes', label: 'Mês' },
+            ]} />
+          )}
+          <div className="step-group">
+            <button className="btn btn-ghost btn-today" onClick={goToday}>Hoje</button>
+            <Stepper wide label={stepLabel()} onPrev={() => step(-1)} onNext={() => step(1)} onLabelClick={goToday} />
+          </div>
+        </div>
+      )}
       </div>
 
       {!special && filterChips}

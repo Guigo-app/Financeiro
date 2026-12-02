@@ -26,10 +26,11 @@ export function catsOf(grupo) {
   // ordem alfabética (categorias e subcategorias); "Outros" sempre por último
   const az = (a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' });
   return [...defaults, ...custom]
+    .filter((c) => !c.hidden)
     .map((c) => ({ ...c, subs: [...(c.subs || [])].sort(az) }))
     .sort((a, b) => (a.id === 'outros') - (b.id === 'outros') || az(a, b));
 }
-export const catOf = (grupo, id) => catsOf(grupo).find((c) => c.id === id) || null;
+export const catOf = (grupo, id) => catsOf(grupo).find((c) => c.id === id) || (id === 'outros' ? DEFAULT_EXP_CATS.find((c) => c.id === 'outros') : null);
 
 // Valor salvo em shared_expenses.categoria:
 //   "transporte"            só a categoria
