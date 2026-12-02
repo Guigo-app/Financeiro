@@ -295,7 +295,7 @@ function ExpenseSheet({ exp, grupo, members, onClose, onDelete, onManageCats }) 
   const cats = catsOf(grupo);
   const meIn = members.find((m) => sameUser(m.username, loggedUser));
   const init = parseCat(exp?.categoria);
-  const [cat, setCat] = useState(init.cat);
+  const [cat, setCat] = useState(init.cat || (exp ? 'outros' : ''));
   const [sub, setSub] = useState(init.sub || (init.text ? '__outro' : ''));
   const [outro, setOutro] = useState(init.text);
   const [guardar, setGuardar] = useState(false);
@@ -317,14 +317,18 @@ function ExpenseSheet({ exp, grupo, members, onClose, onDelete, onManageCats }) 
   const subs = catObj?.subs || [];
   const subObj = subs.find((x) => x.id === sub);
   const autoTitle = subObj?.nome || (sub === '__outro' && outro.trim()) || catObj?.nome || '';
+  const isOutros = cat === 'outros';
   const yest = isoFromDate(addDays(new Date(), -1));
 
   const chooseCat = (id) => { setCat(cat === id ? '' : id); setSub(''); setOutro(''); setGuardar(false); setError(''); };
 
   const save = async () => {
     if (!(n > 0)) return setError('Informe um valor maior que zero.');
-    const finalTitle = title.trim() || autoTitle;
-    if (!finalTitle) return setError('Escolha uma categoria ou escreva o que foi.');
+    if (!cat) return setError('Escolha uma categoria.');
+    // Nome só é usado em "Outros"; nas demais categorias o nome vem da subcategoria/categoria
+    // ao editar sem mudar categoria/sub, mantém o nome que o gasto já tinha
+    const keepOld = exp?.title && !isOutros && init.cat === cat && (init.sub || '') === (sub === '__outro' ? '' : sub) && sub !== '__outro';
+    const finalTitle = (isOutros && title.trim()) || (keepOld ? exp.title : autoTitle);
     if (sub === '__outro' && !outro.trim()) return setError('Escreva qual é a subcategoria em “Outro”.');
     setSaving(true);
     let subId = sub && sub !== '__outro' ? sub : '';
@@ -406,9 +410,11 @@ function ExpenseSheet({ exp, grupo, members, onClose, onDelete, onManageCats }) 
           <button type="button" className="btn-link small add-sub-link" onClick={() => onManageCats(catObj.id)}><Plus size={12} /> Criar subcategorias para {catObj.nome}</button>
         )}
         <Field label="Observações (opcional)"><textarea className="input" rows={2} placeholder="Detalhes do gasto" value={desc} onChange={(e) => setDesc(e.target.value)} /></Field>
-        <Field label="Nome (opcional)" hint={!title && autoTitle ? `Se ficar vazio, usa “${autoTitle}”.` : undefined}>
-          <input className="input" placeholder={autoTitle || 'Ex: Feira do mês, conta de luz…'} value={title} onChange={(e) => { setTitle(e.target.value); setError(''); }} />
-        </Field>
+        {isOutros && (
+          <Field label="O que foi? (opcional)" hint="Informação extra para gastos em “Outros”.">
+            <input className="input" placeholder="Ex: Presente, conserto, taxa…" value={title === 'Outros' ? '' : title} onChange={(e) => { setTitle(e.target.value); setError(''); }} />
+          </Field>
+        )}
         <Field label="Data">
           <div className="chip-wrap">
             <button type="button" className={`chip ${date === todayISO() ? 'on' : ''}`} onClick={() => setDate(todayISO())}>Hoje</button>

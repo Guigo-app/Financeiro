@@ -998,3 +998,64 @@ code { font-size: 12.5px; background: var(--surface-3); padding: 1px 5px; border
 .ptable.fit .count { display: none; }
 .ptable.fit .total-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; padding-right: 6px; }
 .ptable.fit .total-label svg { vertical-align: -2px; }
+
+/* =====================================================================
+   IDENTIDADE ORIGINAL (2) — controles em cartão, modais e tabela como antes
+   ===================================================================== */
+:root { --r-sm: 6px; --r: 8px; --r-lg: 12px; --r-xl: 20px; --shadow-sm: 0 4px 15px rgba(0,0,0,.03); --shadow: 0 10px 30px rgba(0,0,0,.05); }
+body { font-weight: 500; }
+
+/* barra de controles dentro de um cartão branco (controls-card) */
+.page > .toolbar { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; box-shadow: var(--shadow-sm); }
+@media (max-width: 719px) { .page > .toolbar { padding: 10px; gap: 8px; } }
+.sheet-tools { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; box-shadow: var(--shadow-sm); }
+
+/* botões e campos como no original */
+.btn { border-radius: 8px; font-weight: 700; }
+.btn-primary { box-shadow: none; }
+.btn-primary:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 10px rgba(0,0,0,.1); }
+.btn-ghost { background: var(--surface); border-color: var(--line-2); }
+.icon-btn-outline { border-radius: 8px; }
+.input { border-radius: 8px; background: var(--bg); border-color: var(--line-2); font-weight: 600; }
+.input:focus { background: var(--surface); }
+.segmented { border-radius: 10px; background: var(--surface-3); }
+.segmented button { border-radius: 8px; font-weight: 800; }
+.segmented button.on { color: var(--brand-text); }
+.stepper { border-radius: 8px; }
+.stepper-label { color: var(--brand-text); font-weight: 800; }
+.chip { font-weight: 700; }
+
+/* tabela: cabeçalho na cor do tema, como antes */
+.ptable thead th { color: var(--brand-text); background: var(--surface-2); font-weight: 800; letter-spacing: .05em; border-bottom: 2px solid var(--line-2); }
+.ptable thead th.sticky-col { color: var(--brand-text); }
+.sec-sym { font-size: 15px; font-weight: 800; line-height: 1; width: 16px; text-align: center; display: inline-block; }
+.sec-toggle { text-transform: uppercase; font-size: 13px; letter-spacing: .05em; }
+.mcard-ico.sec-sym { width: 32px; font-size: 16px; }
+.sec-row td, .sec-row .sec-fill { background: color-mix(in srgb, var(--sec) 9%, var(--surface)); }
+.total-row td { background: var(--surface-2); }
+.saldo-row:not(.saldo-sub) .total-label { color: var(--text); }
+
+/* cartões */
+.mcard, .exp-list, .group-card, .chart-card, .cat-summary, .day-panel, .cal, .tg, .kpi { border-radius: 12px; }
+
+/* saldo: verde/vermelho sólido, como o card SALDO FINAL original */
+.saldo-card { background: #10B981; box-shadow: 0 4px 15px rgba(16,185,129,.25); border-radius: 12px; }
+.saldo-card.neg { background: #EF4444; box-shadow: 0 4px 15px rgba(239,68,68,.25); }
+.kpi-saldo { background: #10B981; } .kpi-saldo.neg { background: #EF4444; }
+.balance-hero { border-radius: 12px; }
+.balance-hero.state-pos { background: #10B981; } .balance-hero.state-neg { background: #EF4444; }
+
+/* modais no estilo original: botão voltar redondo à esquerda, título forte e "APP GUIGO" embaixo */
+.sheet { background: var(--bg); }
+.sheet-head { background: var(--surface); padding: 18px 20px; gap: 14px; }
+.sheet-back { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line-2); background: var(--bg); color: var(--text); display: flex; align-items: center; justify-content: center; flex-shrink: 0; transition: background .15s; }
+.sheet-back:hover { background: var(--line); }
+.sheet-titles h2 { font-size: 1.3rem; font-weight: 900; line-height: 1.1; letter-spacing: -.02em; }
+.sheet-titles .eyebrow { display: block; margin-top: 3px; font-size: 10.5px; letter-spacing: .1em; }
+.sheet-foot { background: var(--surface); }
+@media (min-width: 720px) { .sheet { border-radius: 30px; } }
+@media (max-width: 719px) { .sheet { border-radius: 24px 24px 0 0; } }
+.action-item { border-radius: 10px; }
+
+/* topo */
+.topbar-titles h1 { font-weight: 800; font-size: 1.25rem; }

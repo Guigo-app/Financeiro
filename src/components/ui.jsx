@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ToastCtx, ConfirmCtx } from '../lib/hooks';
 import { useApp } from '../lib/store';
-import { X, ChevronLeft, ChevronRight, Check } from 'lucide-react';
+import { X, ChevronLeft, ChevronRight, Check, ArrowLeft } from 'lucide-react';
 import { PALETA_CORES, LISTA_ICONES, initials, colorFromString } from '../lib/utils';
 
 // ---------- Sheet / Modal ----------
@@ -28,12 +28,12 @@ export function Sheet({ open, onClose, title, subtitle, children, footer, size =
         <div className="sheet-grip" />
         {(title || subtitle) && (
           <header className="sheet-head">
+            <button className="sheet-back" onClick={onClose} aria-label="Fechar"><ArrowLeft size={20} /></button>
             {icon && <div className="sheet-icon">{icon}</div>}
             <div className="sheet-titles">
-              {subtitle && <span className="eyebrow">{subtitle}</span>}
               <h2>{title}</h2>
+              <span className="eyebrow">{subtitle || 'APP GUIGO'}</span>
             </div>
-            <button className="icon-btn" onClick={onClose} aria-label="Fechar"><X size={20} /></button>
           </header>
         )}
         <div className="sheet-body">{children}</div>

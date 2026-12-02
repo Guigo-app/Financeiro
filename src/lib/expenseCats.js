@@ -23,7 +23,11 @@ export function catsOf(grupo) {
   const byId = Object.fromEntries(over.map((c) => [c.id, c]));
   const defaults = DEFAULT_EXP_CATS.map((d) => ({ ...d, ...(byId[d.id] || {}), subs: byId[d.id]?.subs ?? d.subs }));
   const custom = over.filter((c) => !DEFAULT_IDS.has(c.id) && c.nome).map((c) => ({ subs: [], ...c }));
-  return [...defaults, ...custom];
+  // ordem alfabética (categorias e subcategorias); "Outros" sempre por último
+  const az = (a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' });
+  return [...defaults, ...custom]
+    .map((c) => ({ ...c, subs: [...(c.subs || [])].sort(az) }))
+    .sort((a, b) => (a.id === 'outros') - (b.id === 'outros') || az(a, b));
 }
 export const catOf = (grupo, id) => catsOf(grupo).find((c) => c.id === id) || null;
 
