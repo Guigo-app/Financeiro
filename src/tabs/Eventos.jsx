@@ -27,7 +27,8 @@ const pad2 = (n) => String(n).padStart(2, '0');
 export default function Eventos() {
   const { allEvents, allLists, data, isDesktop } = useApp();
   const now = new Date();
-  const [mode, setModeState] = useState(() => localStorage.getItem('fin_ev_mode') || (window.innerWidth >= 1024 ? 'semana' : 'dia'));
+  // Calendário (Mês | Agenda) e Listas
+  const [mode, setModeState] = useState(() => { const s = localStorage.getItem('fin_ev_mode'); return s === 'agenda' || s === 'listas' ? s : 'mes'; });
   const setMode = (m) => { setModeState(m); localStorage.setItem('fin_ev_mode', m); setOpenList(null); setSpecial(null); };
   const [y, setY] = useState(now.getFullYear());
   const [m, setM] = useState(now.getMonth());
@@ -47,7 +48,7 @@ export default function Eventos() {
   const monthEnd = new Date(y, m, daysInMonth(y, m));
   const wStart = weekStart(selDay);
   const wEnd = addDays(wStart, 6);
-  const isCal = mode === 'dia' || mode === 'semana' || mode === 'mes';
+  const isCal = mode === 'mes' || mode === 'agenda';
   const timeMode = !openList && (mode === 'dia' || mode === 'semana');
   const rangeFrom = timeMode ? wStart : monthStart;
   const rangeTo = timeMode ? wEnd : monthEnd;
@@ -159,7 +160,6 @@ export default function Eventos() {
           {(byDay[selDay] || []).length === 0
             ? <p className="muted small day-empty">Nenhum evento neste dia.{isDesktop ? ' Dê dois cliques num dia para criar.' : ''}</p>
             : (byDay[selDay] || []).map(({ ev, occStart, occEnd }) => <EventRow key={ev.id + occStart} ev={ev} occStart={occStart} occEnd={occEnd} day={selDay} list={listOfEv(ev)} onClick={() => openEv(ev, occStart)} />)}
-          <button className="btn btn-ghost btn-sm" onClick={() => setMode('dia')}>Ver o dia em horários</button>
         </aside>
       </div>
     );
@@ -184,7 +184,7 @@ export default function Eventos() {
 
   return (
     <div className="page">
-      <div className="toolbar">
+      <div className="toolbar ev-toolbar">
         {special ? (
           <>
             <button className="icon-btn icon-btn-outline" onClick={() => setSpecial(null)} aria-label="Voltar"><ArrowLeft size={18} /></button>
@@ -199,14 +199,14 @@ export default function Eventos() {
             </div>
           </>
         ) : (
-          <Segmented value={isCal ? 'cal' : mode} onChange={(v) => setMode(v === 'cal' ? (localStorage.getItem('fin_ev_cal') || 'mes') : v)} options={[
-            { value: 'cal', label: 'Calendário' }, { value: 'agenda', label: 'Agenda' }, { value: 'listas', label: 'Listas' },
+          <Segmented value={isCal ? 'cal' : mode} onChange={(v) => setMode(v === 'cal' ? (localStorage.getItem('fin_ev_cal') === 'agenda' ? 'agenda' : 'mes') : v)} options={[
+            { value: 'cal', label: 'Calendário' }, { value: 'listas', label: 'Listas' },
           ]} />
         )}
         <div className="toolbar-end">
           {!special && <>
-            <button className="icon-btn icon-btn-outline" onClick={() => setSpecial('busca')} aria-label="Buscar eventos" title="Buscar eventos"><Search size={17} /></button>
-            <button className="icon-btn icon-btn-outline" onClick={() => setSpecial('fotos')} aria-label="Fotos dos eventos" title="Fotos dos eventos"><Images size={17} /></button>
+            <button className="btn btn-ghost ev-tool" onClick={() => setSpecial('busca')} title="Buscar eventos"><Search size={17} /><span>Buscar</span></button>
+            <button className="btn btn-ghost ev-tool" onClick={() => setSpecial('fotos')} title="Fotos e arquivos dos eventos"><Images size={17} /><span>Mídias</span></button>
           </>}
           {currentList?.mine && <button className="icon-btn icon-btn-outline" onClick={() => setListSheet({ list: currentList })} aria-label="Editar lista"><Pencil size={16} /></button>}
           {mode === 'listas' && !openList && <button className="btn btn-ghost" onClick={() => setListSheet({})}><Plus size={16} /> Lista</button>}
@@ -216,7 +216,7 @@ export default function Eventos() {
         <div className="toolbar toolbar-sub">
           {isCal && !openList && (
             <Segmented value={mode} onChange={(v) => { localStorage.setItem('fin_ev_cal', v); setMode(v); }} options={[
-              { value: 'dia', label: 'Dia' }, { value: 'semana', label: 'Semana' }, { value: 'mes', label: 'Mês' },
+              { value: 'mes', label: 'Mês' }, { value: 'agenda', label: 'Agenda' },
             ]} />
           )}
           <div className="step-group">

@@ -14,8 +14,8 @@ const MARKS = {
 
 export default function Graficos() {
   const { data, ano, setAno, isDesktop } = useApp();
-  const [modo, setModo] = useState('previsto');
-  const [periodo, setPeriodo] = useState('ano'); // 'ano' | índice do mês
+  const modo = 'realizado'; // só o que foi confirmado na planilha
+  const [periodo, setPeriodo] = useState('ano'); // 'ano' | 's1' | 's2' | índice do mês
   const [breakdown, setBreakdown] = useState('Gastos');
   const [showTable, setShowTable] = useState(false);
   const dark = document.documentElement.dataset.theme === 'dark';
@@ -35,15 +35,16 @@ export default function Graficos() {
     return s;
   };
 
+  // meses do período filtrado (ano, semestre ou um mês)
+  const meses = periodo === 'ano' ? MESES : periodo === 's1' ? MESES.slice(0, 6) : periodo === 's2' ? MESES.slice(6) : [MESES[periodo]];
   const monthly = useMemo(() => {
-    const saldos = MESES.map((mes) => saldoMes(mes));
-    return MESES.map((mes, i) => ({
-      mes, Rendas: tot(mes, 'Rendas'), Despesas: tot(mes, 'Gastos'), Investimentos: tot(mes, 'Investimentos'),
+    const saldos = meses.map((mes) => saldoMes(mes));
+    return meses.map((mes, i) => ({
+      mes: meses.length === 1 ? MESES_LONGOS[MESES.indexOf(mes)] : mes, Rendas: tot(mes, 'Rendas'), Despesas: tot(mes, 'Gastos'), Investimentos: tot(mes, 'Investimentos'),
       Saldo: saldos[i], Acumulado: saldos.slice(0, i + 1).reduce((x, y) => x + y, 0),
     }));
-  }, [data, ano, modo]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, ano, periodo]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const meses = periodo === 'ano' ? MESES : [MESES[periodo]];
   const sum = (key) => meses.reduce((a, m) => a + tot(m, key), 0);
   const rendas = sum('Rendas'), gastos = sum('Gastos'), invest = sum('Investimentos');
   const saldo = meses.reduce((a, m) => a + saldoMes(m), 0);
@@ -61,7 +62,8 @@ export default function Graficos() {
 
   const hasData = monthly.some((d) => d.Rendas || d.Despesas || d.Investimentos);
   const breakColor = breakdown === 'Rendas' ? C.inc : breakdown === 'Gastos' ? C.exp : breakdown === 'Investimentos' ? C.inv : cfgs[breakdown]?.cor;
-  const periodLabel = periodo === 'ano' ? `${ano}` : `${MESES_LONGOS[periodo]} ${ano}`;
+  const periodLabel = periodo === 'ano' ? `${ano}` : periodo === 's1' ? `1º semestre ${ano}` : periodo === 's2' ? `2º semestre ${ano}` : `${MESES_LONGOS[periodo]} ${ano}`;
+  const umMes = meses.length === 1;
 
   const tooltipStyle = { background: C.surface, border: `1px solid ${C.grid}`, borderRadius: 12, boxShadow: '0 8px 24px rgba(0,0,0,.12)', fontSize: 13 };
 
@@ -69,15 +71,16 @@ export default function Graficos() {
     <div className="page">
       <div className="toolbar">
         <Stepper label={ano} onPrev={() => setAno(ano - 1)} onNext={() => setAno(ano + 1)} onLabelClick={() => setAno(new Date().getFullYear())} />
-        <Segmented value={modo} onChange={setModo} options={[{ value: 'previsto', label: 'Previsto', title: 'Todos os valores lançados' }, { value: 'realizado', label: 'Realizado', title: 'Só o que foi marcado como pago/recebido' }]} />
-        <select className="input input-auto" value={periodo} onChange={(e) => setPeriodo(e.target.value === 'ano' ? 'ano' : Number(e.target.value))} aria-label="Período">
+        <select className="input input-auto" value={periodo} onChange={(e) => setPeriodo(['ano', 's1', 's2'].includes(e.target.value) ? e.target.value : Number(e.target.value))} aria-label="Período">
           <option value="ano">Ano inteiro</option>
+          <option value="s1">1º semestre</option>
+          <option value="s2">2º semestre</option>
           {MESES_LONGOS.map((m, i) => <option key={m} value={i}>{m}</option>)}
         </select>
       </div>
 
       {!hasData ? (
-        <Empty icon="📊" title={`Sem dados em ${ano}${modo === 'realizado' ? ' marcados como pagos' : ''}`} text={modo === 'realizado' ? 'Troque para "Previsto" ou marque itens como pagos na planilha.' : 'Lance valores na Planilha e os gráficos aparecem aqui.'} />
+        <Empty icon="📊" title={`Nada confirmado em ${periodLabel.toLowerCase()}`} text="Os gráficos mostram só o que foi marcado como confirmado na Planilha." />
       ) : (
         <>
           <div className="kpis kpis-5">
@@ -88,14 +91,14 @@ export default function Graficos() {
             <div className={`kpi kpi-saldo ${saldo < 0 ? 'neg' : ''}`}>
               <span className="kpi-label"><Wallet size={15} /> Saldo · {periodLabel}</span>
               <strong className="kpi-value">{fmtBRL(saldo)}</strong>
-              <span className="kpi-sub">{modo === 'realizado' ? 'só valores confirmados' : 'considerando tudo lançado'}</span>
+              <span className="kpi-sub">só valores confirmados</span>
             </div>
           </div>
 
           <div className="chart-grid">
             <section className="chart-card span-2">
               <header>
-                <div><h3>Entradas e saídas por mês</h3><p className="muted small">{modo === 'realizado' ? 'Somente valores marcados' : 'Todos os valores lançados'} · {ano}</p></div>
+                <div><h3>{umMes ? 'Entradas e saídas do mês' : 'Entradas e saídas por mês'}</h3><p className="muted small">Valores confirmados · {periodLabel}</p></div>
                 <Segmented size="sm" value={showTable ? 't' : 'c'} onChange={(x) => setShowTable(x === 't')} options={[{ value: 'c', icon: <ChartColumn size={15} />, title: 'Gráfico' }, { value: 't', icon: <Table2 size={15} />, title: 'Tabela' }]} />
               </header>
               {showTable ? (
@@ -123,8 +126,8 @@ export default function Graficos() {
               )}
             </section>
 
-            <section className="chart-card">
-              <header><div><h3>Saldo acumulado</h3><p className="muted small">Quanto sobra somando mês a mês</p></div></header>
+            {!umMes && <section className="chart-card">
+              <header><div><h3>Saldo acumulado</h3><p className="muted small">Quanto sobra somando mês a mês · {periodLabel}</p></div></header>
               <div className="chart-box chart-box-sm">
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={monthly} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
@@ -143,9 +146,9 @@ export default function Graficos() {
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
-            </section>
+            </section>}
 
-            <section className="chart-card">
+            <section className={`chart-card ${umMes ? 'span-2' : ''}`}>
               <header>
                 <div><h3>Onde está o dinheiro</h3><p className="muted small">{periodLabel}</p></div>
                 <select className="input input-auto input-sm" value={breakdown} onChange={(e) => setBreakdown(e.target.value)} aria-label="Categoria">

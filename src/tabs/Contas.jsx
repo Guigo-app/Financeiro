@@ -227,7 +227,7 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
         <div className="contas-main">
           {shown.length === 0 ? (
             <Empty icon={q || catFilter ? '🔎' : '🧾'} title={q || catFilter ? 'Nada encontrado' : period === 'atual' ? 'Nenhum lançamento este mês' : 'Nenhum lançamento aqui'}
-              action={!q && period === 'atual' && <button className="btn btn-primary" onClick={() => setExpSheet({})}><Plus size={16} /> Lançar gasto</button>} />
+              action={!q && period === 'atual' && <button className="btn btn-primary hide-sm" onClick={() => setExpSheet({})}><Plus size={16} /> Lançar gasto</button>} />
           ) : byMonth.map((g) => (
             <section key={g.key} className="exp-month">
               <header><span>{g.label}</span><span className="num muted">{fmtBRL(g.total)} em gastos</span></header>

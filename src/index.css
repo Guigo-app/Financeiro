@@ -1339,3 +1339,52 @@ body { font-weight: 500; }
 .quinz-mob .mq-row .mq-cells { flex: 1; }
 .quinz-mob .mq-row .mq-cell { flex: 1; }
 .quinz-mob .mq-row .mq-input { width: 100%; }
+
+/* Eventos: Buscar / Mídias com rótulo, fáceis de tocar */
+.ev-tool { height: 40px; padding: 0 12px; gap: 6px; font-weight: 700; }
+@media (max-width: 719px) {
+  .page > .toolbar:first-child .toolbar-end { display: flex; gap: 6px; }
+  .ev-tool { height: 40px; padding: 0 10px; font-size: 13px; border: 1px solid var(--line-2); background: var(--surface); }
+  .toolbar-sub .segmented { flex: 1 1 auto; }
+}
+
+/* ============ Planilha: abas Planilha | Cartões ============ */
+.pl-tabs { display: flex; gap: 4px; margin-bottom: 12px; border-bottom: 2px solid var(--line); }
+.pl-tabs button { display: inline-flex; align-items: center; gap: 7px; border: 0; background: transparent; font: inherit; font-weight: 800; font-size: 14.5px; color: var(--muted); padding: 10px 16px; margin-bottom: -2px; border-bottom: 3px solid transparent; cursor: pointer; border-radius: 10px 10px 0 0; }
+.pl-tabs button:hover { color: var(--text); background: var(--surface-2); }
+.pl-tabs button.on { color: var(--brand-text); border-bottom-color: var(--brand); }
+.pl-tabs small { font-size: 11px; font-weight: 800; background: var(--brand-soft); color: var(--brand-text); border-radius: 999px; padding: 0 7px; }
+@media (max-width: 719px) { .pl-tabs button { flex: 1; justify-content: center; } }
+.page-fill > .pl-tabs { flex-shrink: 0; }
+.cards-page { display: flex; flex-direction: column; gap: 16px; }
+.cards-sum { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; box-shadow: var(--shadow-sm); }
+.cards-sum div { display: flex; flex-direction: column; padding-right: 18px; margin-right: 4px; border-right: 1px solid var(--line); }
+.cards-sum div:last-of-type { border-right: 0; }
+.cards-sum small { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.cards-sum strong { font-size: 18px; font-weight: 900; }
+.cards-sum .btn { margin-left: auto; }
+@media (max-width: 719px) { .cards-sum div { padding-right: 10px; } .cards-sum strong { font-size: 15px; } .cards-sum .btn { width: 100%; margin-left: 0; } }
+.cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.credit-card.cc-big { flex: none; padding: 16px 18px; gap: 6px; min-height: 170px; border-radius: 18px; }
+.cc-lbl { font-size: 12.5px; font-weight: 700; opacity: .9; margin-top: 4px; }
+.cc-val { font-size: 26px; font-weight: 900; letter-spacing: -.02em; line-height: 1.1; }
+.cc-chip { display: inline-block; font-size: 10.5px; font-weight: 800; color: #fff; background: var(--cc); border-radius: 999px; padding: 0 7px; margin-right: 4px; }
+.cards-page .exp-month header { display: flex; justify-content: space-between; }
+
+/* Quinzenas centralizadas */
+.month-view > .segmented { align-self: center; }
+.month-view > .segmented button { flex: none; padding-inline: 18px; }
+
+/* Por item: nomes legíveis */
+.mi-name { white-space: normal; overflow: visible; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mi-name .dot { display: inline-block; margin-right: 6px; vertical-align: middle; }
+.mi-spark { width: 48px; height: 22px; }
+.mi-head strong { min-width: 76px; }
+.mob-sum strong { font-size: 13px; }
+@media (max-width: 719px) {
+  .ev-toolbar > .segmented { flex: 1 1 100%; }
+  .ev-toolbar > .segmented button { flex: 1; }
+  .ev-toolbar > .toolbar-end { flex: 1 1 100%; display: grid !important; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin-left: 0 !important; }
+  .ev-toolbar > .toolbar-end .ev-tool { justify-content: center; width: 100%; }
+  .ev-toolbar > .toolbar-end > .hide-sm { display: none; }
+}

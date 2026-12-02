@@ -25,7 +25,8 @@ export function parcelasDa(card, compra) {
   const n = Math.max(1, Number(compra.parcelas) || 1);
   const totalC = Math.round((Number(compra.valor) || 0) * 100);
   const base = Math.floor(totalC / n);
-  const first = faturaDaCompra(card, compra.data);
+  // lançamento feito direto na planilha já sabe a fatura (mês) em que entra
+  const first = compra.fatura || faturaDaCompra(card, compra.data);
   return Array.from({ length: n }, (_, k) => ({
     ...norm(first.y, first.m + k), k: k + 1, n,
     valor: (k === n - 1 ? totalC - base * (n - 1) : base) / 100,
@@ -98,6 +99,19 @@ export function limiteUsado(card, compras) {
     parcelasDa(card, c).forEach((p) => { if (cmpFatura(p, atual) >= 0) usado += p.valor; });
   });
   return usado;
+}
+
+// Valor digitado na célula da fatura → vira um lançamento "Outros" naquela fatura.
+// O lançamento é o que falta para a fatura dar o valor digitado.
+export const ajusteId = (card, f) => `pl-${card.id}-${f.y}-${f.m}`;
+export function comprasComValorDaPlanilha(card, compras, f, valor) {
+  const id = ajusteId(card, f);
+  const resto = (compras || []).filter((c) => c.id !== id);
+  const outros = itensDaFatura(card, resto, f).reduce((a, x) => a + x.valor, 0);
+  const diff = Math.round((valor - outros) * 100) / 100;
+  if (Math.abs(diff) < 0.005) return resto;
+  const pad = (n) => String(n).padStart(2, '0');
+  return [...resto, { id, cartao: card.id, fatura: { y: f.y, m: f.m }, data: `${f.y}-${pad(f.m + 1)}-01`, valor: diff, parcelas: 1, titulo: 'Lançado na planilha', categoria: 'outros', obs: '' }];
 }
 
 export const temCompras = (card, compras) => (compras || []).some((c) => c.cartao === card.id);
