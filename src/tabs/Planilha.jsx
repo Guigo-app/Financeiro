@@ -43,6 +43,9 @@ export default function Planilha() {
   const [pIdxRaw, setPIdx] = useState(() => currentPeriodIndex(settings));
   const pIdx = Math.min(pIdxRaw, P - 1);
   const [collapsed, setCollapsed] = useState({});
+  // No celular as seções começam fechadas (abre só a que tocar); no computador começam abertas
+  const isCollapsed = (k) => collapsed[k] ?? !isDesktop;
+  const toggleCollapsed = (k) => setCollapsed((c) => ({ ...c, [k]: !(c[k] ?? !isDesktop) }));
   const [showFalta, setShowFalta] = useState({});
   const [showSaldoExtra, setShowSaldoExtra] = useState(false);
   const [selection, setSelection] = useState(null);
@@ -538,7 +541,7 @@ export default function Planilha() {
       const natural = t.scrollWidth;
       const avail = w.clientWidth - 2;
       t.style.zoom = prev;
-      setFitZoom(Math.max(0.5, Math.min(1, avail / natural)));
+      setFitZoom(natural <= avail + 4 ? 1 : Math.max(0.5, avail / natural));
     };
     const onResize = () => { if (window.devicePixelRatio !== dpr) { dpr = window.devicePixelRatio; return; } fitNow(); };
     const id = requestAnimationFrame(fitNow);
@@ -548,7 +551,7 @@ export default function Planilha() {
   const zoom = !fitOn ? 1 : zoomPref === 'fit' ? fitZoom : zoomPref;
   // A caixa da tabela vai até o fim da tela: rola por dentro nos dois sentidos, com o Saldo sempre visível
   useEffect(() => {
-    if (!fitOn || focus || view === 'mes') return;
+    if (!fitOn || focus) return;
     const el = wrapRef.current;
     const size = () => {
       const w = el; if (!w) return;
@@ -681,11 +684,11 @@ export default function Planilha() {
             const t = total(cur.key, items);
             const falta = total(cur.key, items, 'pendentes');
             const doneCount = items.filter((it) => isChecked(cur.key, it)).length;
-            const isCol = collapsed[s.key];
+            const isCol = isCollapsed(s.key);
             return (
               <section key={s.key} className="mcard" style={{ '--sec': s.color }}>
                 <header className="mcard-head">
-                  <button className="mcard-title" onClick={() => setCollapsed((c) => ({ ...c, [s.key]: !c[s.key] }))} aria-expanded={!isCol}>
+                  <button className="mcard-title" onClick={() => toggleCollapsed(s.key)} aria-expanded={!isCol}>
                     <span className="mcard-ico sec-sym">{s.sym}</span>
                     <span className="mcard-name">{s.label}<small>{doneCount}/{items.length} {s.feito}{doneCount === 1 ? '' : 's'}</small></span>
                   </button>
@@ -765,13 +768,13 @@ export default function Planilha() {
             <tbody>
               {sections.map((s) => {
                 const items = categorias[s.key] || [];
-                const isCol = collapsed[s.key];
+                const isCol = isCollapsed(s.key);
                 return (
                   <Fragment key={s.key}>
                     <tr className="sec-row" style={{ '--sec': s.color }}>
                       <td className="sticky-col">
                         <div className="sec-head">
-                          <button className="sec-toggle" onClick={() => setCollapsed((c) => ({ ...c, [s.key]: !c[s.key] }))} aria-expanded={!isCol}>
+                          <button className="sec-toggle" onClick={() => toggleCollapsed(s.key)} aria-expanded={!isCol}>
                             {isCol ? <ChevronRight size={16} /> : <ChevronDown size={16} />}<span className="sec-sym">{s.sym}</span><span>{s.label}</span><span className="count">{items.length}</span>
                           </button>
                           <button className="icon-btn sm" onClick={() => setSectionSheet(s.key)} aria-label={`Opções de ${s.label}`}><MoreHorizontal size={16} /></button>

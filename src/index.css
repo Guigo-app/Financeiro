@@ -1165,12 +1165,9 @@ body { font-weight: 500; }
 /* ============ Planilha: tabela aberta na página (sem "caixa") ============ */
 .page-fill.flow { height: auto; }
 .ptable.single .col-total, .ptable.single col.c-total { display: none; }
-.view-mes .sheet-table-wrap { max-width: 1000px; width: 100%; margin-left: auto !important; margin-right: auto !important; }
 .ptable.ptable-mes { width: 100%; table-layout: fixed; }
 .ptable.ptable-mes col.c-item { width: 42%; }
 .ptable.ptable-mes .cell-input { font-size: 15px; }
-.view-mes .card-strip { max-width: 1000px; margin-left: auto; margin-right: auto; }
-.view-mes .sheet-tools { max-width: 1000px; margin-left: auto; margin-right: auto; width: 100%; }
 .month-view > .segmented { align-self: stretch; }
 .month-view > .segmented button { flex: 1; }
 
@@ -1273,10 +1270,12 @@ body { font-weight: 500; }
 /* Planilha no computador: a tabela ocupa a altura da tela e rola nos dois sentidos
    (como no Excel), com cabeçalho, coluna de itens e saldo sempre visíveis — em qualquer zoom. */
 .page-fill.flow .sheet-table-wrap { flex: none; min-height: 320px; max-height: calc(100dvh - 104px); overflow: auto; overscroll-behavior: auto; scroll-margin-top: 12px; }
-.view-mes.page-fill.flow .sheet-table-wrap { max-height: none; overflow-x: auto; overflow-y: visible; }
 .sheet-table-wrap::-webkit-scrollbar { width: 12px; height: 12px; }
 .sheet-table-wrap::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 10px; border: 3px solid var(--surface); }
 .sheet-table-wrap::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 .sheet-table-wrap::-webkit-scrollbar-track { background: var(--surface-2); }
 .sheet-table-wrap::-webkit-scrollbar-corner { background: var(--surface-2); }
 .sheet-table-wrap.panning { cursor: grabbing; user-select: none; }
+
+/* Mês: mesma largura das outras visões */
+.ptable.ptable-mes col.c-item { width: 300px; }
