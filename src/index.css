@@ -1388,3 +1388,31 @@ body { font-weight: 500; }
   .ev-toolbar > .toolbar-end .ev-tool { justify-content: center; width: 100%; }
   .ev-toolbar > .toolbar-end > .hide-sm { display: none; }
 }
+
+/* Texto centralizado em todos os botões */
+.btn, .segmented button, .chip, .pl-tabs button, .tool-btn, .ev-tool, .zoom-ctl button, .bottom-nav button, .top-tabs button { justify-content: center; text-align: center; }
+
+/* ============ Lançamentos › Resumo ============ */
+.resumo-page { display: flex; flex-direction: column; gap: 14px; }
+.resumo-page .kpis { margin-bottom: 0; }
+@media (min-width: 720px) { .resumo-page .kpis { grid-template-columns: repeat(4, 1fr); } }
+.res-split { display: flex; height: 10px; border-radius: 10px; overflow: hidden; background: var(--line); gap: 2px; }
+.res-split span { display: block; height: 100%; }
+.res-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+@media (min-width: 1024px) { .res-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; } }
+.res-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: var(--shadow-sm); }
+.res-card header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: color-mix(in srgb, var(--sec) 8%, var(--surface)); border-bottom: 1px solid var(--line); }
+.res-card .mcard-ico { width: 34px; height: 34px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--sec) 16%, var(--surface)); color: var(--sec); font-weight: 900; flex-shrink: 0; }
+.res-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.res-title strong { font-size: 15.5px; font-weight: 900; }
+.res-title small { font-size: 12px; color: var(--muted); font-weight: 600; }
+.res-total { font-size: 17px; font-weight: 900; color: var(--sec); }
+.res-okbar { height: 4px; background: var(--line); }
+.res-okbar span { display: block; height: 100%; background: var(--pos); }
+.res-rank { padding: 10px 14px 14px; margin: 0; }
+.res-rank .rank-top > span:first-child { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.res-rank .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.res-card .pad-y { padding: 12px 14px; }
+.sec-card-btn { color: var(--exp); }
+.sec-card-btn:hover { background: color-mix(in srgb, var(--exp) 12%, transparent); }
+.sec-head .sec-card-btn { margin-left: auto; } .sec-head .sec-card-btn + .icon-btn { margin-left: 0; }

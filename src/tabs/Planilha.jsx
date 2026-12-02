@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   TrendingUp, TrendingDown, PiggyBank, Plus, MoreHorizontal, ChevronDown, ChevronRight, Check, StickyNote, Pencil, Palette,
   ArrowUp, ArrowDown, Repeat, Trash2, Layers, Ungroup, SquareCheck, FolderPlus, Copy, Download, X, GripVertical, Eraser, Tag,
-  CreditCard, SlidersHorizontal, Target, Maximize2, Minimize2, Paintbrush, Bold, PiggyBank as Reserve, Undo2, Split, Minus, Table2,
+  CreditCard, SlidersHorizontal, Target, Maximize2, Minimize2, Paintbrush, Bold, PiggyBank as Reserve, Undo2, Split, Minus, Table2, ChartPie,
 } from 'lucide-react';
 import { useApp } from '../lib/store';
 import { MESES, MESES_LONGOS, parseMoney, parseUserMoney, fmtNum, fmtBRL, clone, fmtDataCurta } from '../lib/utils';
@@ -64,7 +64,8 @@ export default function Planilha() {
   const [focus, setFocus] = useState(false);
   const [cardOpen, setCardOpen] = useState(null); // { id, inicio? }
   const [newCard, setNewCard] = useState(false);
-  const [aba, setAbaState] = useState(() => localStorage.getItem('fin_pl_aba') || 'planilha'); // 'planilha' | 'cartoes'
+  const [aba, setAbaState] = useState(() => (localStorage.getItem('fin_pl_aba') === 'resumo' ? 'resumo' : 'planilha')); // 'planilha' (Lançamentos) | 'resumo'
+  const [cardsOpen, setCardsOpen] = useState(false); // lista de cartões (botão 💳 em Despesas)
   const setAba = (a) => { setAbaState(a); try { localStorage.setItem('fin_pl_aba', a); } catch { /* */ } };
   const [tool, setTool] = useState(null); // null | 'pintar'
   // Tela cheia: reduz a tabela inteira (como o zoom do Excel) até todas as colunas caberem
@@ -756,6 +757,11 @@ export default function Planilha() {
   // ---------- Aba Cartões ----------
   const cardSheets = () => (
     <>
+      {cardsOpen && (
+        <Sheet open onClose={() => setCardsOpen(false)} title="Cartões de crédito" subtitle="Despesas" size="lg">
+          {renderCartoes()}
+        </Sheet>
+      )}
       {newCard && (
         <Sheet open onClose={() => setNewCard(false)} title="Novo cartão de crédito" subtitle="Planilha" size="md">
           <CardForm card={{ nome: '', limite: 0, fechamento: '', vencimento: '', cor: '#8B5CF6' }} onCancel={() => setNewCard(false)}
@@ -775,8 +781,8 @@ export default function Planilha() {
   );
   const abaTabs = !focus && (
     <div className="pl-tabs" role="tablist">
-      <button role="tab" aria-selected={aba === 'planilha'} className={aba === 'planilha' ? 'on' : ''} onClick={() => setAba('planilha')}><Table2 size={16} /> Planilha</button>
-      <button role="tab" aria-selected={aba === 'cartoes'} className={aba === 'cartoes' ? 'on' : ''} onClick={() => setAba('cartoes')}><CreditCard size={16} /> Cartões{settings.cartoes.length > 0 && <small>{settings.cartoes.length}</small>}</button>
+      <button role="tab" aria-selected={aba === 'planilha'} className={aba === 'planilha' ? 'on' : ''} onClick={() => setAba('planilha')}><Table2 size={16} /> Lançamentos</button>
+      <button role="tab" aria-selected={aba === 'resumo'} className={aba === 'resumo' ? 'on' : ''} onClick={() => setAba('resumo')}><ChartPie size={16} /> Resumo</button>
     </div>
   );
   const renderCartoes = () => {
@@ -850,11 +856,73 @@ export default function Planilha() {
     );
   };
 
-  if (aba === 'cartoes' && !focus) {
+  // ---------- Aba Resumo: totais do período por categoria ----------
+  const renderResumo = () => {
+    const idxs = shown.map((x) => x.i);
+    const rr = resumo(idxs);
+    const somaItem = (it, filtro) => shown.reduce((a, { p }) => {
+      if (isOnCard(settings, it)) return a;
+      const c = isChecked(p.key, it);
+      if (filtro === 'ok' && !c) return a;
+      return a + val(p.key, it);
+    }, 0);
+    const secs = sections.map((s) => {
+      const items = (categorias[s.key] || []).map((it) => ({ it, v: somaItem(it), ok: somaItem(it, 'ok'), cor: itemColors[s.key]?.[it] || s.color }))
+        .filter((x) => x.v).sort((a, b) => b.v - a.v);
+      const t = items.reduce((a, x) => a + x.v, 0);
+      const ok = items.reduce((a, x) => a + x.ok, 0);
+      return { ...s, items, t, ok, max: items[0]?.v || 1 };
+    }).filter((s) => (categorias[s.key] || []).length);
+    const saidas = secs.filter((s) => s.op !== 'soma').reduce((a, s) => a + s.t, 0);
+    return (
+      <div className="resumo-page">
+        <div className="kpis">
+          <div className="kpi" style={{ '--k': 'var(--inc)' }}><span className="kpi-label"><TrendingUp size={15} /> Rendas</span><strong className="kpi-value num">{fmtBRL(rr.rendas)}</strong><span className="kpi-sub">confirmado {fmtBRL(rr.rendasOk)}</span></div>
+          <div className="kpi" style={{ '--k': 'var(--exp)' }}><span className="kpi-label"><TrendingDown size={15} /> Despesas</span><strong className="kpi-value num">{fmtBRL(rr.gastos)}</strong><span className="kpi-sub">confirmado {fmtBRL(rr.gastosOk)}</span></div>
+          <div className="kpi" style={{ '--k': 'var(--inv)' }}><span className="kpi-label"><PiggyBank size={15} /> Investimentos</span><strong className="kpi-value num">{fmtBRL(rr.invest)}</strong><span className="kpi-sub">confirmado {fmtBRL(rr.investOk)}</span></div>
+          <div className={`kpi kpi-saldo ${rr.saldo < 0 ? 'neg' : ''}`}><span className="kpi-label">Saldo · {blockLabel}</span><strong className="kpi-value num">{fmtBRL(rr.saldo)}</strong><span className="kpi-sub">confirmado {fmtBRL(rr.saldoOk)}</span></div>
+        </div>
+        {rr.rendas > 0 && (
+          <div className="res-split" title="Para onde foi o que entrou">
+            {secs.filter((s) => s.op !== 'soma' && s.t > 0).map((s) => <span key={s.key} style={{ width: `${Math.min(100, (s.t / Math.max(rr.rendas, saidas)) * 100)}%`, background: s.color }} title={`${s.label}: ${fmtBRL(s.t)}`} />)}
+          </div>
+        )}
+        <div className="res-grid">
+          {secs.map((s) => (
+            <section key={s.key} className="res-card" style={{ '--sec': s.color }}>
+              <header>
+                <span className="mcard-ico sec-sym">{s.sym}</span>
+                <span className="res-title"><strong>{s.label}</strong><small>{s.items.length} item(ns) com valor · confirmado {fmtBRL(s.ok)}</small></span>
+                <strong className="num res-total">{fmtBRL(s.t)}</strong>
+                {s.key === 'Gastos' && <button className="icon-btn icon-btn-outline sm" onClick={() => setCardsOpen(true)} title="Cartões de crédito" aria-label="Cartões de crédito"><CreditCard size={16} /></button>}
+              </header>
+              {s.t > 0 && <div className="res-okbar"><span style={{ width: `${Math.round((s.ok / s.t) * 100)}%` }} /></div>}
+              {s.items.length === 0 ? <p className="muted small pad-y">Nada lançado neste período.</p> : (
+                <ul className="rank res-rank">
+                  {s.items.map((x) => (
+                    <li key={x.it}>
+                      <div className="rank-top"><span><span className="dot" style={{ background: x.cor }} />{x.it}</span><span className="num">{fmtBRL(x.v)} <small className="muted">{s.t ? Math.round((x.v / s.t) * 100) : 0}%</small></span></div>
+                      <div className="rank-bar"><span style={{ width: `${(x.v / s.max) * 100}%`, background: x.cor }} /></div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  if (aba === 'resumo' && !focus) {
     return (
       <div className="page">
         {abaTabs}
-        {renderCartoes()}
+        <div className="toolbar">
+          <Segmented value={view} onChange={setView} options={[{ value: 'mes', label: 'Mês' }, { value: 'sem', label: 'Semestre' }, { value: 'ano', label: 'Ano' }]} />
+          <Stepper wide={view !== 'ano'} label={blockLabel} onPrev={() => stepBlock(-1)} onNext={() => stepBlock(1)} onLabelClick={view === 'mes' ? goToday : blockToday} />
+        </div>
+        {renderResumo()}
         {cardSheets()}
       </div>
     );
@@ -932,6 +1000,7 @@ export default function Planilha() {
                     <span className="mcard-name">{s.label}<small>{doneCount}/{items.length} {s.feito}{doneCount === 1 ? '' : 's'}</small></span>
                   </button>
                   <strong className="num">{fmtBRL(t + (s.key === 'Rendas' && settings.remanescente ? carry[pIdx] : 0))}</strong>
+                  {s.key === 'Gastos' && <button className="icon-btn sm sec-card-btn" onClick={() => setCardsOpen(true)} title="Cartões de crédito" aria-label="Cartões de crédito"><CreditCard size={16} /></button>}
                   <button className="icon-btn sm" onClick={() => setSectionSheet(s.key)} aria-label={`Opções de ${s.label}`}><MoreHorizontal size={16} /></button>
                 </header>
                 {!isCol && (
@@ -1016,6 +1085,7 @@ export default function Planilha() {
                           <button className="sec-toggle" onClick={() => toggleCollapsed(s.key)} aria-expanded={!isCol}>
                             {isCol ? <ChevronRight size={16} /> : <ChevronDown size={16} />}<span className="sec-sym">{s.sym}</span><span>{s.label}</span><span className="count">{items.length}</span>
                           </button>
+                          {s.key === 'Gastos' && <button className="icon-btn sm sec-card-btn" onClick={() => setCardsOpen(true)} title="Cartões de crédito" aria-label="Cartões de crédito"><CreditCard size={16} /></button>}
                           <button className="icon-btn sm" onClick={() => setSectionSheet(s.key)} aria-label={`Opções de ${s.label}`}><MoreHorizontal size={16} /></button>
                         </div>
                       </td>
