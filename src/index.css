@@ -1416,3 +1416,41 @@ body { font-weight: 500; }
 .sec-card-btn { color: var(--exp); }
 .sec-card-btn:hover { background: color-mix(in srgb, var(--exp) 12%, transparent); }
 .sec-head .sec-card-btn { margin-left: auto; } .sec-head .sec-card-btn + .icon-btn { margin-left: 0; }
+
+/* ============ Abas de verdade (estilo pasta) ============ */
+.folder-tabs, .pl-tabs { display: flex; gap: 4px; align-items: flex-end; overflow-x: auto; scrollbar-width: none; border-bottom: 0; margin-bottom: 0; padding: 0 6px; position: relative; z-index: 1; }
+.folder-tabs::-webkit-scrollbar, .pl-tabs::-webkit-scrollbar { display: none; }
+.folder-tabs button, .pl-tabs button { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 42px; padding: 0 18px; margin: 0 0 -1px; font: inherit; font-size: 14px; font-weight: 800; color: var(--muted); background: var(--surface-2); border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; cursor: pointer; transition: color .15s, background .15s; }
+.folder-tabs button:hover, .pl-tabs button:hover { color: var(--text); background: var(--surface); }
+.folder-tabs button.on, .pl-tabs button.on { color: var(--sec, var(--brand-text)); background: var(--surface); height: 46px; border-color: var(--line); box-shadow: inset 0 3px 0 var(--sec, var(--brand)); }
+.folder-tabs .sec-sym { color: var(--sec); font-weight: 900; }
+.folder-panel { background: var(--surface); border: 1px solid var(--line); border-radius: 0 14px 14px 14px; padding: 16px; display: flex; flex-direction: column; gap: 14px; box-shadow: var(--shadow-sm); }
+.pl-tabs { margin-bottom: 0; }
+.pl-tabs + .toolbar, .pl-tabs + .focus-bar + .toolbar { border-top-left-radius: 0; }
+.pl-tabs button.on { --sec: var(--brand-text); box-shadow: inset 0 3px 0 var(--brand); }
+@media (max-width: 719px) {
+  .pl-tabs button { flex: 1; }
+  .folder-tabs { padding: 0 2px; }
+  .folder-tabs button { padding: 0 14px; font-size: 13.5px; }
+  .folder-panel { padding: 12px; border-radius: 0 0 14px 14px; }
+}
+.res-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.res-lines li + li { border-top: 1px solid var(--line); }
+.res-lines button { width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 0; background: transparent; font: inherit; color: var(--text); cursor: pointer; text-align: left; }
+.res-lines button:hover { background: var(--surface-2); }
+.res-lines .sec-sym { width: 30px; height: 30px; border-radius: 9px; display: flex; align-items: center; justify-content: center; color: var(--sec); background: color-mix(in srgb, var(--sec) 14%, var(--surface)); font-weight: 900; flex-shrink: 0; }
+.res-head { display: flex; align-items: center; gap: 12px; }
+.folder-panel .res-rank { padding: 0; }
+.res-cards { display: flex; flex-direction: column; gap: 6px; border-top: 1px dashed var(--line-2); padding-top: 12px; }
+.res-card-line { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--cc) 30%, var(--line)); background: color-mix(in srgb, var(--cc) 8%, var(--surface)); font: inherit; color: var(--text); cursor: pointer; }
+.res-card-line svg { color: var(--cc); }
+.res-card-line span { flex: 1; text-align: left; font-weight: 700; }
+.res-card-line strong { font-weight: 900; }
+.resumo-page .kpis { margin: 0; }
+.resumo-page > .folder-tabs { margin-bottom: -15px; } .pl-tabs + .toolbar { margin-top: 0; }
+@media (max-width: 719px) {
+  .res-head { flex-wrap: wrap; row-gap: 6px; }
+  .res-head .mcard-ico { display: none; }
+  .res-head .res-title { flex: 1 1 100%; }
+  .res-head .res-total { flex: 1; font-size: 20px; }
+}

@@ -65,7 +65,8 @@ export default function Planilha() {
   const [cardOpen, setCardOpen] = useState(null); // { id, inicio? }
   const [newCard, setNewCard] = useState(false);
   const [aba, setAbaState] = useState(() => (localStorage.getItem('fin_pl_aba') === 'resumo' ? 'resumo' : 'planilha')); // 'planilha' (Lançamentos) | 'resumo'
-  const [cardsOpen, setCardsOpen] = useState(false); // lista de cartões (botão 💳 em Despesas)
+  const [cardsOpen, setCardsOpen] = useState(false);
+  const [resTab, setResTab] = useState('geral'); // aba do Resumo: 'geral' ou a chave da categoria // lista de cartões (botão 💳 em Despesas)
   const setAba = (a) => { setAbaState(a); try { localStorage.setItem('fin_pl_aba', a); } catch { /* */ } };
   const [tool, setTool] = useState(null); // null | 'pintar'
   // Tela cheia: reduz a tabela inteira (como o zoom do Excel) até todas as colunas caberem
@@ -874,41 +875,80 @@ export default function Planilha() {
       return { ...s, items, t, ok, max: items[0]?.v || 1 };
     }).filter((s) => (categorias[s.key] || []).length);
     const saidas = secs.filter((s) => s.op !== 'soma').reduce((a, s) => a + s.t, 0);
+    const ativa = secs.find((s) => s.key === resTab);
+    const tab = ativa ? resTab : 'geral';
+    const cartoesNoPeriodo = settings.cartoes.map((c) => {
+      const ms = [...new Set(shown.map(({ p }) => p.mes))];
+      return { c, v: ms.reduce((a, m) => a + Math.abs(faturaNaPlanilha(c, { y: ano, m })), 0) };
+    }).filter((x) => x.v);
     return (
       <div className="resumo-page">
-        <div className="kpis">
-          <div className="kpi" style={{ '--k': 'var(--inc)' }}><span className="kpi-label"><TrendingUp size={15} /> Rendas</span><strong className="kpi-value num">{fmtBRL(rr.rendas)}</strong><span className="kpi-sub">confirmado {fmtBRL(rr.rendasOk)}</span></div>
-          <div className="kpi" style={{ '--k': 'var(--exp)' }}><span className="kpi-label"><TrendingDown size={15} /> Despesas</span><strong className="kpi-value num">{fmtBRL(rr.gastos)}</strong><span className="kpi-sub">confirmado {fmtBRL(rr.gastosOk)}</span></div>
-          <div className="kpi" style={{ '--k': 'var(--inv)' }}><span className="kpi-label"><PiggyBank size={15} /> Investimentos</span><strong className="kpi-value num">{fmtBRL(rr.invest)}</strong><span className="kpi-sub">confirmado {fmtBRL(rr.investOk)}</span></div>
-          <div className={`kpi kpi-saldo ${rr.saldo < 0 ? 'neg' : ''}`}><span className="kpi-label">Saldo · {blockLabel}</span><strong className="kpi-value num">{fmtBRL(rr.saldo)}</strong><span className="kpi-sub">confirmado {fmtBRL(rr.saldoOk)}</span></div>
-        </div>
-        {rr.rendas > 0 && (
-          <div className="res-split" title="Para onde foi o que entrou">
-            {secs.filter((s) => s.op !== 'soma' && s.t > 0).map((s) => <span key={s.key} style={{ width: `${Math.min(100, (s.t / Math.max(rr.rendas, saidas)) * 100)}%`, background: s.color }} title={`${s.label}: ${fmtBRL(s.t)}`} />)}
-          </div>
-        )}
-        <div className="res-grid">
+        <div className="folder-tabs" role="tablist">
+          <button role="tab" aria-selected={tab === 'geral'} className={tab === 'geral' ? 'on' : ''} style={{ '--sec': 'var(--brand)' }} onClick={() => setResTab('geral')}>Visão geral</button>
           {secs.map((s) => (
-            <section key={s.key} className="res-card" style={{ '--sec': s.color }}>
-              <header>
-                <span className="mcard-ico sec-sym">{s.sym}</span>
-                <span className="res-title"><strong>{s.label}</strong><small>{s.items.length} item(ns) com valor · confirmado {fmtBRL(s.ok)}</small></span>
-                <strong className="num res-total">{fmtBRL(s.t)}</strong>
-                {s.key === 'Gastos' && <button className="icon-btn icon-btn-outline sm" onClick={() => setCardsOpen(true)} title="Cartões de crédito" aria-label="Cartões de crédito"><CreditCard size={16} /></button>}
+            <button key={s.key} role="tab" aria-selected={tab === s.key} className={tab === s.key ? 'on' : ''} style={{ '--sec': s.color }} onClick={() => setResTab(s.key)}>
+              <span className="sec-sym">{s.sym}</span>{s.label}
+            </button>
+          ))}
+        </div>
+        <div className="folder-panel" style={{ '--sec': ativa ? ativa.color : 'var(--brand)' }}>
+          {tab === 'geral' ? (
+            <>
+              <div className="kpis">
+                <div className="kpi" style={{ '--k': 'var(--inc)' }}><span className="kpi-label"><TrendingUp size={15} /> Rendas</span><strong className="kpi-value num">{fmtBRL(rr.rendas)}</strong><span className="kpi-sub">confirmado {fmtBRL(rr.rendasOk)}</span></div>
+                <div className="kpi" style={{ '--k': 'var(--exp)' }}><span className="kpi-label"><TrendingDown size={15} /> Despesas</span><strong className="kpi-value num">{fmtBRL(rr.gastos)}</strong><span className="kpi-sub">confirmado {fmtBRL(rr.gastosOk)}</span></div>
+                <div className="kpi" style={{ '--k': 'var(--inv)' }}><span className="kpi-label"><PiggyBank size={15} /> Investimentos</span><strong className="kpi-value num">{fmtBRL(rr.invest)}</strong><span className="kpi-sub">confirmado {fmtBRL(rr.investOk)}</span></div>
+                <div className={`kpi kpi-saldo ${rr.saldo < 0 ? 'neg' : ''}`}><span className="kpi-label">Saldo · {blockLabel}</span><strong className="kpi-value num">{fmtBRL(rr.saldo)}</strong><span className="kpi-sub">confirmado {fmtBRL(rr.saldoOk)}</span></div>
+              </div>
+              {rr.rendas > 0 && (
+                <div className="res-split" title="Para onde foi o que entrou">
+                  {secs.filter((s) => s.op !== 'soma' && s.t > 0).map((s) => <span key={s.key} style={{ width: `${Math.min(100, (s.t / Math.max(rr.rendas, saidas)) * 100)}%`, background: s.color }} title={`${s.label}: ${fmtBRL(s.t)}`} />)}
+                </div>
+              )}
+              <ul className="res-lines">
+                {secs.map((s) => (
+                  <li key={s.key} style={{ '--sec': s.color }}>
+                    <button onClick={() => setResTab(s.key)}>
+                      <span className="sec-sym">{s.sym}</span>
+                      <span className="res-title"><strong>{s.label}</strong><small>confirmado {fmtBRL(s.ok)}{s.op === 'soma' ? '' : rr.rendas ? ` · ${Math.round((s.t / rr.rendas) * 100)}% das rendas` : ''}</small></span>
+                      <strong className="num res-total">{fmtBRL(s.t)}</strong>
+                      <ChevronRight size={16} className="muted" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <>
+              <header className="res-head">
+                <span className="mcard-ico sec-sym">{ativa.sym}</span>
+                <span className="res-title"><strong>{ativa.label} · {blockLabel}</strong><small>{ativa.items.length} item(ns) com valor · confirmado {fmtBRL(ativa.ok)} · falta {fmtBRL(ativa.t - ativa.ok)}</small></span>
+                <strong className="num res-total">{fmtBRL(ativa.t)}</strong>
+                {ativa.key === 'Gastos' && <button className="icon-btn icon-btn-outline sec-card-btn" onClick={() => setCardsOpen(true)} title="Cartões de crédito" aria-label="Cartões de crédito"><CreditCard size={18} /></button>}
               </header>
-              {s.t > 0 && <div className="res-okbar"><span style={{ width: `${Math.round((s.ok / s.t) * 100)}%` }} /></div>}
-              {s.items.length === 0 ? <p className="muted small pad-y">Nada lançado neste período.</p> : (
+              {ativa.t > 0 && <div className="res-okbar"><span style={{ width: `${Math.round((ativa.ok / ativa.t) * 100)}%` }} /></div>}
+              {ativa.items.length === 0 ? <p className="muted small pad-y">Nada lançado neste período.</p> : (
                 <ul className="rank res-rank">
-                  {s.items.map((x) => (
+                  {ativa.items.map((x) => (
                     <li key={x.it}>
-                      <div className="rank-top"><span><span className="dot" style={{ background: x.cor }} />{x.it}</span><span className="num">{fmtBRL(x.v)} <small className="muted">{s.t ? Math.round((x.v / s.t) * 100) : 0}%</small></span></div>
-                      <div className="rank-bar"><span style={{ width: `${(x.v / s.max) * 100}%`, background: x.cor }} /></div>
+                      <div className="rank-top"><span><span className="dot" style={{ background: x.cor }} />{x.it}{cardByInvoice(x.it) && <CreditCard size={13} className="muted" />}</span><span className="num">{fmtBRL(x.v)} <small className="muted">{ativa.t ? Math.round((x.v / ativa.t) * 100) : 0}%</small></span></div>
+                      <div className="rank-bar"><span style={{ width: `${(x.v / ativa.max) * 100}%`, background: x.cor }} /></div>
                     </li>
                   ))}
                 </ul>
               )}
-            </section>
-          ))}
+              {ativa.key === 'Gastos' && cartoesNoPeriodo.length > 0 && (
+                <div className="res-cards">
+                  <span className="field-label">Faturas dos cartões no período</span>
+                  {cartoesNoPeriodo.map(({ c, v }) => (
+                    <button key={c.id} className="res-card-line" style={{ '--cc': c.cor || '#8B5CF6' }} onClick={() => setCardOpen({ id: c.id, inicio: { y: ano, m: shown[0].p.mes } })}>
+                      <CreditCard size={15} /><span>{c.nome}</span><strong className="num">{fmtBRL(v)}</strong>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
         </div>
       </div>
     );
