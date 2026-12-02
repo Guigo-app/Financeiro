@@ -227,7 +227,6 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
         <div className="contas-main">
           {shown.length === 0 ? (
             <Empty icon={q || catFilter ? '🔎' : '🧾'} title={q || catFilter ? 'Nada encontrado' : period === 'atual' ? 'Nenhum lançamento este mês' : 'Nenhum lançamento aqui'}
-              text={!q && period === 'atual' ? 'Lance o próximo gasto do grupo quando ele aparecer.' : undefined}
               action={!q && period === 'atual' && <button className="btn btn-primary" onClick={() => setExpSheet({})}><Plus size={16} /> Lançar gasto</button>} />
           ) : byMonth.map((g) => (
             <section key={g.key} className="exp-month">

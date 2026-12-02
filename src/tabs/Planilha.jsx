@@ -2,10 +2,10 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   TrendingUp, TrendingDown, PiggyBank, Plus, MoreHorizontal, ChevronDown, ChevronRight, Check, StickyNote, Pencil, Palette,
   ArrowUp, ArrowDown, Repeat, Trash2, Layers, Ungroup, SquareCheck, FolderPlus, Copy, Download, X, GripVertical, Eraser, Tag,
-  CreditCard, SlidersHorizontal, Target, Maximize2, Minimize2, Paintbrush, Bold, PiggyBank as Reserve, Undo2, Split,
+  CreditCard, SlidersHorizontal, Target, Maximize2, Minimize2, Paintbrush, Bold, PiggyBank as Reserve, Undo2, Split, Minus,
 } from 'lucide-react';
 import { useApp } from '../lib/store';
-import { MESES, parseMoney, parseUserMoney, fmtNum, fmtBRL, clone, uid } from '../lib/utils';
+import { MESES, MESES_LONGOS, parseMoney, parseUserMoney, fmtNum, fmtBRL, clone, uid } from '../lib/utils';
 import { periodsOf, isOnCard, PAGAMENTOS } from '../lib/periods';
 
 // Cores para pintar células (tons claros, como marca-texto)
@@ -56,7 +56,10 @@ export default function Planilha() {
   // Tela cheia: reduz a tabela inteira (como o zoom do Excel) até todas as colunas caberem
   const wrapRef = useRef(null);
   const tableRef = useRef(null);
-  const [zoom, setZoom] = useState(1);
+  const [fitZoom, setFitZoom] = useState(1);
+  // 'fit' = ajusta à largura da tela; número = zoom escolhido pela pessoa (não é refeito sozinho)
+  const [zoomPref, setZoomPrefState] = useState(() => { const z = Number(localStorage.getItem('fin_pl_zoom')); return z > 0 ? z : 'fit'; });
+  const setZoomPref = (z) => { setZoomPrefState(z); try { if (z === 'fit') localStorage.removeItem('fin_pl_zoom'); else localStorage.setItem('fin_pl_zoom', String(z)); } catch { /* */ } };
   const [brush, setBrush] = useState({ bg: PINTURAS[0], b: false, erase: false });
   const painting = useRef(false);
   useEffect(() => {
@@ -67,7 +70,6 @@ export default function Planilha() {
 
   // Tela cheia: só a tabela do ano. Usa a tela cheia do navegador quando disponível.
   const enterFocus = () => {
-    if (view === 'mes') setView('ano');
     setFocus(true);
     document.documentElement.requestFullscreen?.().catch(() => {});
   };
@@ -472,42 +474,66 @@ export default function Planilha() {
     };
   };
   // Colunas visíveis: trimestre, semestre ou ano inteiro
-  const blockLen = view === 'tri' ? 3 : view === 'sem' ? 6 : 12;
-  const blockStart = view === 'tri' ? triIdx * 3 : view === 'sem' ? semIdx * 6 : 0;
+  const curMes = periods[pIdx].mes;
+  const blockLen = view === 'mes' ? 1 : view === 'tri' ? 3 : view === 'sem' ? 6 : 12;
+  const blockStart = view === 'mes' ? curMes : view === 'tri' ? triIdx * 3 : view === 'sem' ? semIdx * 6 : 0;
   const shown = periods.map((p, i) => ({ p, i })).filter(({ p }) => p.mes >= blockStart && p.mes < blockStart + blockLen);
   const shownMonths = MESES.slice(blockStart, blockStart + blockLen);
   const NC = shown.length;
-  const isTable = view !== 'mes';
-  const blockLabel = view === 'tri' ? `${triIdx + 1}º tri ${ano}` : view === 'sem' ? `${semIdx + 1}º sem ${ano}` : `${ano}`;
+  // No computador/tablet tudo é tabela (inclusive o mês); no celular o mês vira lista de cartões
+  const isTable = view !== 'mes' || isDesktop || focus;
+  const single = view === 'mes' && !quinz; // mês mensal: uma coluna só, sem coluna "Total" repetida
+  const blockLabel = view === 'mes' ? `${isDesktop ? MESES_LONGOS[curMes] : MESES[curMes]} ${ano}` : view === 'tri' ? `${triIdx + 1}º tri ${ano}` : view === 'sem' ? `${semIdx + 1}º sem ${ano}` : `${ano}`;
   const stepBlock = (d) => {
     if (view === 'tri') { let t = triIdx + d; if (t < 0) { t = 3; setAno(ano - 1); } else if (t > 3) { t = 0; setAno(ano + 1); } setTriIdx(t); }
     else if (view === 'sem') { let t = semIdx + d; if (t < 0) { t = 1; setAno(ano - 1); } else if (t > 1) { t = 0; setAno(ano + 1); } setSemIdx(t); }
+    else if (view === 'mes') stepMonth(d);
     else setAno(ano + d);
   };
   const blockToday = () => { setAno(curYear); setTriIdx(Math.floor(nowM / 3)); setSemIdx(Math.floor(nowM / 6)); };
-  const r = resumo(view === 'mes' ? [pIdx] : shown.map((x) => x.i));
+  const r = resumo(view === 'mes' && !isDesktop ? [pIdx] : shown.map((x) => x.i));
+  // Ajuste automático à largura: só quando a tabela muda ou a janela muda de tamanho.
+  // Zoom do navegador (Ctrl +/−, pinça) muda o devicePixelRatio e NÃO dispara novo ajuste.
+  const fitOn = isTable && isDesktop;
   useEffect(() => {
-    if (!focus) return;
+    if (!fitOn) return;
+    let dpr = window.devicePixelRatio;
     const fitNow = () => {
       const w = wrapRef.current; const t = tableRef.current;
       if (!w || !t) return;
+      const prev = t.style.zoom;
       t.style.zoom = 1;
       const natural = t.scrollWidth;
       const avail = w.clientWidth - 2;
-      t.style.zoom = '';
-      setZoom(Math.max(0.45, Math.min(1, avail / natural)));
+      t.style.zoom = prev;
+      setFitZoom(Math.max(0.5, Math.min(1, avail / natural)));
     };
+    const onResize = () => { if (window.devicePixelRatio !== dpr) { dpr = window.devicePixelRatio; return; } fitNow(); };
     const id = requestAnimationFrame(fitNow);
-    window.addEventListener('resize', fitNow);
-    return () => { cancelAnimationFrame(id); window.removeEventListener('resize', fitNow); };
-  }, [focus, NC, ano, view, settings.periodo, totalItems]);
+    window.addEventListener('resize', onResize);
+    return () => { cancelAnimationFrame(id); window.removeEventListener('resize', onResize); };
+  }, [fitOn, focus, NC, ano, view, settings.periodo, totalItems]);
+  const zoom = !fitOn ? 1 : zoomPref === 'fit' ? fitZoom : zoomPref;
+  const fits = fitOn && zoom <= fitZoom + 0.001;
+  const zoomStep = (d) => setZoomPref(Math.round(Math.max(0.5, Math.min(1.6, zoom + d)) * 10) / 10);
+  const zoomCtl = fitOn && view !== 'mes' && totalItems > 0 && (
+    <div className="zoom-ctl" role="group" aria-label="Zoom da tabela">
+      <button onClick={() => zoomStep(-0.1)} aria-label="Diminuir" title="Diminuir"><Minus size={14} /></button>
+      <span className="num">{Math.round(zoom * 100)}%</span>
+      <button onClick={() => zoomStep(0.1)} aria-label="Ampliar" title="Ampliar para ler melhor"><Plus size={14} /></button>
+      <button className={`zoom-fit ${zoomPref === 'fit' ? 'on' : ''}`} onClick={() => setZoomPref('fit')} title="Ajustar a tabela à largura da tela">Ajustar</button>
+    </div>
+  );
 
-  const stepPeriod = (d) => {
-    let i = pIdx + d;
-    if (i < 0) { i = P - 1; setAno(ano - 1); } else if (i >= P) { i = 0; setAno(ano + 1); }
-    setPIdx(i);
-  };
   const goToday = () => { setAno(curYear); setPIdx(curP); };
+  // Navegação por mês (mantém a quinzena escolhida no celular)
+  function stepMonth(d) {
+    const q = periods[pIdx].q || 1;
+    let m = periods[pIdx].mes + d; let y = ano;
+    if (m < 0) { m = 11; y -= 1; } else if (m > 11) { m = 0; y += 1; }
+    if (y !== ano) setAno(y);
+    setPIdx(quinz ? m * 2 + (q - 1) : m);
+  }
   const cur = periods[pIdx];
 
   const cellProps = (s, item, p, i) => ({
@@ -519,15 +545,16 @@ export default function Planilha() {
     onToolDown: () => { if (tool === 'pintar') { painting.current = true; paintCell(p.key, item); } },
     onToolEnter: () => { if (tool === 'pintar' && painting.current) paintCell(p.key, item); },
   });
-  const compact = focus; // tela cheia: números sem "R$" para caber mais
+  const compact = focus || (fitOn && NC > 6); // muitas colunas: números sem "R$" para caber mais
   const fm = compact ? fmtNum : fmtBRL;
 
   return (
-    <div className={`page ${isTable ? 'page-fill' : ''} ${focus ? 'focus-mode' : ''}`}>
+    <div className={`page ${isTable ? 'page-fill' : ''} ${fitOn && !focus ? 'flow' : ''} ${view === 'mes' ? 'view-mes' : ''} ${focus ? 'focus-mode' : ''}`}>
       {focus && (
         <div className="focus-bar">
-          <Stepper wide={view !== 'ano'} label={blockLabel} onPrev={() => stepBlock(-1)} onNext={() => stepBlock(1)} onLabelClick={blockToday} />
+          <Stepper wide={view !== 'ano'} label={blockLabel} onPrev={() => stepBlock(-1)} onNext={() => stepBlock(1)} onLabelClick={view === 'mes' ? goToday : blockToday} />
           <span className={`focus-saldo ${r.saldo < 0 ? 'neg' : 'pos'}`}>Saldo: <strong className="num">{fmtBRL(r.saldo)}</strong></span>
+          {zoomCtl}
           <div className="toolbar-end">
             <button className="btn btn-ghost btn-sm hide-sm" onClick={() => setAddItem({ tipo: 'Gastos' })}><Plus size={15} /> Item</button>
             <button className="btn btn-primary btn-sm" onClick={exitFocus}><Minimize2 size={15} /> Sair da tela cheia</button>
@@ -535,11 +562,10 @@ export default function Planilha() {
         </div>
       )}
       <div className="toolbar">
-        <Segmented value={view} onChange={setView} options={[{ value: 'mes', label: quinz ? 'Quinzena' : 'Mês' }, { value: 'tri', label: isDesktop ? 'Trimestre' : 'Tri' }, { value: 'sem', label: isDesktop ? 'Semestre' : 'Sem' }, { value: 'ano', label: 'Ano' }]} />
-        {view === 'mes'
-          ? <Stepper wide label={isDesktop ? `${cur.long} ${ano}` : `${cur.short} ${ano}`} onPrev={() => stepPeriod(-1)} onNext={() => stepPeriod(1)} onLabelClick={goToday} />
-          : <Stepper wide={view !== 'ano'} label={blockLabel} onPrev={() => stepBlock(-1)} onNext={() => stepBlock(1)} onLabelClick={blockToday} />}
+        <Segmented value={view} onChange={setView} options={[{ value: 'mes', label: 'Mês' }, { value: 'tri', label: isDesktop ? 'Trimestre' : 'Tri' }, { value: 'sem', label: isDesktop ? 'Semestre' : 'Sem' }, { value: 'ano', label: 'Ano' }]} />
+        <Stepper wide={view !== 'ano'} label={blockLabel} onPrev={() => stepBlock(-1)} onNext={() => stepBlock(1)} onLabelClick={view === 'mes' ? goToday : blockToday} />
         <div className="toolbar-end">
+          {zoomCtl}
           <button className="btn btn-ghost" onClick={enterFocus} title="Mostrar só a tabela, ocupando a tela inteira"><Maximize2 size={16} /><span className="hide-sm">Tela cheia</span></button>
           <button className="btn btn-ghost hide-sm" onClick={() => setConfigOpen(true)}><SlidersHorizontal size={16} /> Personalizar</button>
           <button className="btn btn-primary hide-sm" onClick={() => setAddItem({ tipo: 'Gastos' })}><Plus size={16} /> Item</button>
@@ -582,15 +608,23 @@ export default function Planilha() {
             </div>
           )}
           {tool ? <span className="tool-hint">{brush.erase ? 'Clique ou arraste para limpar' : 'Clique ou arraste sobre as células'} · <button className="btn-link" onClick={() => setTool(null)}>Concluir</button></span>
-            : isDesktop && <span className="tool-hint">Clique na célula para digitar · botão direito para anotação, cor e parcelar</span>}
+            : isDesktop && <span className="tool-legend">
+              <span><i className="lg-check" /> confirmado</span>
+              <span><i className="lg-note" /> tem anotação</span>
+              <span><i className="lg-now" /> período atual</span>
+              <span className="muted">Clique para digitar · botão direito: anotação, cor e parcelar</span>
+            </span>}
         </div>
       )}
 
       {totalItems === 0 ? (
         <Empty icon="🧾" title="Sua planilha está vazia" text="Comece adicionando suas rendas e contas fixas — salário, aluguel, internet… Depois é só marcar o que já foi pago."
           action={<button className="btn btn-primary" onClick={() => setAddItem({ tipo: 'Rendas' })}><Plus size={16} /> Adicionar primeiro item</button>} />
-      ) : view === 'mes' ? (
+      ) : !isTable ? (
         <div className="month-view">
+          {quinz && (
+            <Segmented value={String(periods[pIdx].q)} onChange={(q) => setPIdx(curMes * 2 + Number(q) - 1)} options={[{ value: '1', label: '1ª quinzena' }, { value: '2', label: '2ª quinzena' }]} />
+          )}
           {sections.map((s) => {
             const items = categorias[s.key] || [];
             if (!items.length && s.custom) return null;
@@ -657,8 +691,8 @@ export default function Planilha() {
           <p className="table-hint">Toque no círculo para marcar como pago · toque no nome para anotação, parcelar e opções</p>
         </div>
       ) : (
-        <div className="sheet-table-wrap" ref={wrapRef}>
-          <table ref={tableRef} style={focus && zoom < 1 ? { zoom } : undefined} className={`ptable ${quinz ? 'quinz' : ''} ${tool ? `tooling tooling-${tool}` : ''}`}>
+        <div className={`sheet-table-wrap ${fits ? 'fits' : ''}`} ref={wrapRef}>
+          <table ref={tableRef} style={zoom !== 1 ? { zoom } : undefined} className={`ptable ${quinz ? 'quinz' : ''} ${single ? 'single' : ''} ${compact ? 'compact' : ''} ${view === 'mes' ? 'ptable-mes' : ''} ${tool ? `tooling tooling-${tool}` : ''}`}>
             <colgroup>
               <col className="c-item" />
               {shown.map(({ p }) => <col key={p.key} className="c-mes" />)}
@@ -668,13 +702,13 @@ export default function Planilha() {
               {quinz && (
                 <tr className="head-months">
                   <th className="sticky-col" rowSpan={2}>Categorias</th>
-                  {shownMonths.map((m, k) => <th key={m} colSpan={2} className={ano === curYear && Math.floor(curP / 2) === blockStart + k ? 'is-now' : ''}>{m}</th>)}
+                  {shownMonths.map((m, k) => <th key={m} colSpan={2} className={ano === curYear && Math.floor(curP / 2) === blockStart + k ? 'is-now' : ''}>{view === 'mes' ? `${MESES_LONGOS[blockStart + k]} ${ano}` : m}</th>)}
                   <th className="col-total" rowSpan={2}>Total</th>
                 </tr>
               )}
               <tr className={quinz ? 'head-sub' : ''}>
                 {!quinz && <th className="sticky-col">Categorias</th>}
-                {shown.map(({ p, i }) => <th key={p.key} className={ano === curYear && i === curP ? 'is-now' : ''}>{quinz ? `${p.q}ª` : p.short}</th>)}
+                {shown.map(({ p, i }) => <th key={p.key} className={ano === curYear && i === curP ? 'is-now' : ''}>{quinz ? (view === 'mes' ? `${p.q}ª quinzena` : `${p.q}ª`) : view === 'mes' ? `${MESES_LONGOS[p.mes]} ${ano}` : p.short}</th>)}
                 {!quinz && <th className="col-total">Total</th>}
               </tr>
             </thead>
@@ -774,7 +808,7 @@ export default function Planilha() {
                 </>
               )}
               <tr className="saldo-row" style={{ '--b': '0px' }} onClick={() => setShowSaldoExtra((x) => !x)} title="Mostrar saldo confirmado e acumulado">
-                <td className="sticky-col"><span className="total-label">Saldo {quinz ? 'quinzena' : 'do mês'} <ChevronDown size={14} className={showSaldoExtra ? '' : 'rot'} /></span></td>
+                <td className="sticky-col"><span className="total-label">Saldo {view === 'mes' ? (quinz ? 'por quinzena' : '') : quinz ? 'da quinzena' : 'do mês'} <ChevronDown size={14} className={showSaldoExtra ? '' : 'rot'} /></span></td>
                 {shown.map(({ p, i }) => <SaldoTd fm={fm} key={p.key} v={saldo(i)} />)}
                 <SaldoTd fm={fm} v={shown.reduce((a, { p }) => a + ownSaldoIn(anoKey, p.key), 0)} total />
               </tr>

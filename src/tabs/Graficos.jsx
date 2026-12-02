@@ -13,7 +13,7 @@ const MARKS = {
 };
 
 export default function Graficos() {
-  const { data, ano, setAno } = useApp();
+  const { data, ano, setAno, isDesktop } = useApp();
   const [modo, setModo] = useState('previsto');
   const [periodo, setPeriodo] = useState('ano'); // 'ano' | índice do mês
   const [breakdown, setBreakdown] = useState('Gastos');
@@ -110,8 +110,8 @@ export default function Graficos() {
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={monthly} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} barGap={2} barCategoryGap="22%">
                       <CartesianGrid vertical={false} stroke={C.grid} />
-                      <XAxis dataKey="mes" axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: C.axis }} />
-                      <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: C.axis }} tickFormatter={fmtBRLCompact} width={68} />
+                      <XAxis dataKey="mes" axisLine={false} tickLine={false} interval={0} tick={{ fontSize: isDesktop ? 12 : 10, fill: C.axis }} />
+                      <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: C.axis }} tickFormatter={isDesktop ? fmtBRLCompact : (v) => fmtBRLCompact(v).replace(/R\$\s?/, '')} width={isDesktop ? 68 : 44} />
                       <Tooltip formatter={(val) => fmtBRL(val)} contentStyle={tooltipStyle} cursor={{ fill: dark ? 'rgba(255,255,255,.04)' : 'rgba(15,23,42,.04)' }} />
                       <Legend iconType="circle" itemSorter={null} wrapperStyle={{ fontSize: 13, paddingTop: 8 }} />
                       <Bar dataKey="Rendas" fill={C.inc} radius={[4, 4, 0, 0]} maxBarSize={22} />
@@ -135,8 +135,8 @@ export default function Graficos() {
                       </linearGradient>
                     </defs>
                     <CartesianGrid vertical={false} stroke={C.grid} />
-                    <XAxis dataKey="mes" axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: C.axis }} />
-                    <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: C.axis }} tickFormatter={fmtBRLCompact} width={68} />
+                    <XAxis dataKey="mes" axisLine={false} tickLine={false} interval={0} tick={{ fontSize: isDesktop ? 12 : 10, fill: C.axis }} />
+                    <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: C.axis }} tickFormatter={isDesktop ? fmtBRLCompact : (v) => fmtBRLCompact(v).replace(/R\$\s?/, '')} width={isDesktop ? 68 : 44} />
                     <ReferenceLine y={0} stroke={C.axis} strokeDasharray="4 4" />
                     <Tooltip formatter={(val) => fmtBRL(val)} contentStyle={tooltipStyle} />
                     <Area type="monotone" dataKey="Acumulado" stroke={brand} strokeWidth={2} fill="url(#accFill)" dot={{ r: 4, strokeWidth: 2, fill: C.surface }} activeDot={{ r: 6 }} />
