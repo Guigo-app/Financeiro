@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, MapPin, Clock, Repeat, Link as LinkIcon, Pencil, Trash2, Copy, Crown, ImagePlus, X, ChevronLeft, ChevronRight, ArrowLeft, Users, Lock, ExternalLink, CalendarDays, LoaderCircle } from 'lucide-react';
+import { Search, Images, Paperclip, FileText, Download, Plus, MapPin, Clock, Repeat, Link as LinkIcon, Pencil, Trash2, Copy, Crown, ImagePlus, X, ChevronLeft, ChevronRight, ArrowLeft, Users, Lock, ExternalLink, CalendarDays, LoaderCircle } from 'lucide-react';
 import { useApp } from '../lib/store';
+import { attachInfo, fmtSize, openAttachment, downloadAttachment, blobUrlFor, readAsDataURL } from '../lib/attachments';
 import { supabase } from '../lib/supabase';
 import {
   MESES_LONGOS, DIAS_SEMANA, todayISO, isoFromDate, dateFromISO, daysInMonth, eventsByDay, fmtDataLonga, relDia, isoToBR,
-  descreverRepeticao, compressImage, uid, sameUser, addDays,
+  descreverRepeticao, compressImage, uid, sameUser, addDays, occurrences,
 } from '../lib/utils';
 import { Sheet, Field, Segmented, Stepper, ColorSwatches, EmojiPicker, Empty, UserChips, Avatar } from '../components/ui';
 import { useToast, useConfirm } from '../lib/hooks';
@@ -27,7 +28,7 @@ export default function Eventos() {
   const { allEvents, allLists, data, isDesktop } = useApp();
   const now = new Date();
   const [mode, setModeState] = useState(() => localStorage.getItem('fin_ev_mode') || (window.innerWidth >= 1024 ? 'semana' : 'dia'));
-  const setMode = (m) => { setModeState(m); localStorage.setItem('fin_ev_mode', m); setOpenList(null); };
+  const setMode = (m) => { setModeState(m); localStorage.setItem('fin_ev_mode', m); setOpenList(null); setSpecial(null); };
   const [y, setY] = useState(now.getFullYear());
   const [m, setM] = useState(now.getMonth());
   const [selDay, setSelDayRaw] = useState(todayISO());
@@ -35,6 +36,7 @@ export default function Eventos() {
   const [hidden, setHiddenState] = useState(() => { try { return JSON.parse(localStorage.getItem('fin_ev_hidden') || '[]'); } catch { return []; } });
   const setHidden = (h) => { setHiddenState(h); localStorage.setItem('fin_ev_hidden', JSON.stringify(h)); };
   const [openList, setOpenList] = useState(null);
+  const [special, setSpecial] = useState(null); // 'busca' | 'fotos'
   const [form, setForm] = useState(null);
   const [quick, setQuick] = useState(null); // { date, time }
   const [viewing, setViewing] = useState(null);
@@ -182,7 +184,12 @@ export default function Eventos() {
   return (
     <div className="page">
       <div className="toolbar">
-        {openList ? (
+        {special ? (
+          <>
+            <button className="icon-btn icon-btn-outline" onClick={() => setSpecial(null)} aria-label="Voltar"><ArrowLeft size={18} /></button>
+            <div className="toolbar-title"><h2>{special === 'busca' ? 'Buscar eventos' : 'Fotos dos eventos'}</h2></div>
+          </>
+        ) : openList ? (
           <>
             <button className="icon-btn icon-btn-outline" onClick={() => setOpenList(null)} aria-label="Voltar"><ArrowLeft size={18} /></button>
             <div className="toolbar-title">
@@ -195,22 +202,30 @@ export default function Eventos() {
             { value: 'dia', label: 'Dia' }, { value: 'semana', label: 'Semana' }, { value: 'mes', label: 'Mês' }, { value: 'agenda', label: 'Agenda' }, { value: 'listas', label: 'Listas' },
           ]} />
         )}
-        {(mode !== 'listas' || openList) && (
+        {!special && (mode !== 'listas' || openList) && (
           <div className="step-group">
             <button className="btn btn-ghost btn-today" onClick={goToday}>Hoje</button>
             <Stepper wide label={stepLabel()} onPrev={() => step(-1)} onNext={() => step(1)} onLabelClick={goToday} />
           </div>
         )}
         <div className="toolbar-end">
+          {!special && <>
+            <button className="icon-btn icon-btn-outline" onClick={() => setSpecial('busca')} aria-label="Buscar eventos" title="Buscar eventos"><Search size={17} /></button>
+            <button className="icon-btn icon-btn-outline" onClick={() => setSpecial('fotos')} aria-label="Fotos dos eventos" title="Fotos dos eventos"><Images size={17} /></button>
+          </>}
           {currentList?.mine && <button className="icon-btn icon-btn-outline" onClick={() => setListSheet({ list: currentList })} aria-label="Editar lista"><Pencil size={16} /></button>}
           {mode === 'listas' && !openList && <button className="btn btn-ghost" onClick={() => setListSheet({})}><Plus size={16} /> Lista</button>}
           <button className="btn btn-primary hide-sm" onClick={() => quickAdd()}><Plus size={16} /> Evento</button>
         </div>
       </div>
 
-      {filterChips}
+      {!special && filterChips}
 
-      {openList ? (
+      {special === 'busca' ? (
+        <SearchView events={allEvents} listOfEv={listOfEv} onOpen={openEv} />
+      ) : special === 'fotos' ? (
+        <PhotosView events={allEvents} onOpen={openEv} />
+      ) : openList ? (
         renderAgenda(monthStart, monthEnd, `Nenhum evento em ${MESES_LONGOS[m].toLowerCase()} nesta lista.`)
       ) : mode === 'dia' ? (
         <>
@@ -346,7 +361,7 @@ function TimeGrid({ days, byDay, onSlot, onOpen, onDayClick, swipe }) {
                   return (
                     <button key={x.ev.id + x.occStart} className={`tg-ev ${h < 40 ? 'short' : ''}`} style={{ '--c': x.ev.color || 'var(--brand)', top: (x.s / 60) * HOUR_PX, height: h, left: `calc(${(x.col / x.cols) * 100}% + 2px)`, width: `calc(${100 / x.cols}% - 4px)` }}
                       onClick={(e) => { e.stopPropagation(); onOpen(x.ev, x.occStart); }}>
-                      <strong>{x.ev.icon} {x.ev.nome}</strong>
+                      <strong>{x.ev.icon} {x.ev.nome}{x.ev.imagens?.length > 0 && <Paperclip size={11} className="tg-cam" />}</strong>
                       <small>{x.ev.startTime}{x.ev.endTime ? `–${x.ev.endTime}` : ''}{x.ev.lugar ? ` · ${x.ev.lugar}` : ''}</small>
                     </button>
                   );
@@ -419,7 +434,7 @@ function QuickEvent({ date, time, defaultList, onClose, onMore }) {
   );
 }
 
-function EventRow({ ev, occStart, occEnd, day, list, onClick }) {
+function EventRow({ ev, occStart, occEnd, day, list, onClick, showDate }) {
   const multi = occStart !== occEnd;
   return (
     <button className="ev-row" style={{ '--c': ev.color || 'var(--brand)' }} onClick={onClick}>
@@ -427,6 +442,7 @@ function EventRow({ ev, occStart, occEnd, day, list, onClick }) {
       <span className="ev-text">
         <strong>{ev.nome}</strong>
         <small>
+          {showDate && <>{relDia(day) || fmtDataCurtaEv(day)} · </>}
           {ev.startTime && day === occStart ? <><Clock size={12} /> {ev.startTime}{ev.endTime && !multi ? `–${ev.endTime}` : ''}</> : multi ? `Dia ${Math.round((dateFromISO(day) - dateFromISO(occStart)) / 86400000) + 1} de ${Math.round((dateFromISO(occEnd) - dateFromISO(occStart)) / 86400000) + 1}` : 'Dia todo'}
           {ev.lugar && <> · <MapPin size={12} /> {ev.lugar}</>}
         </small>
@@ -435,6 +451,11 @@ function EventRow({ ev, occStart, occEnd, day, list, onClick }) {
         {ev.repeatType && ev.repeatType !== 'nenhum' && <Repeat size={14} className="muted" />}
         {!ev.mine && <Avatar name={ev.ownerName} username={ev.owner} size={20} />}
         {list && <span className="ev-list">{list.icon}</span>}
+        {ev.imagens?.length > 0 && (() => {
+          const atts = ev.imagens.map(attachInfo);
+          const img = atts.find((a) => a.isImage);
+          return <span className="ev-thumb">{img ? <img src={img.src} alt="" loading="lazy" /> : <span className="ev-thumb-file"><FileText size={18} /><small>{atts[0].ext}</small></span>}{atts.length > 1 && <b>+{atts.length - 1}</b>}</span>;
+        })()}
       </span>
     </button>
   );
@@ -493,10 +514,16 @@ function EventForm({ initial, onClose }) {
     e.target.value = '';
     if (!files.length) return;
     setUploading(true);
-    try {
-      const imgs = await Promise.all(files.map((f) => compressImage(f)));
-      setEv((x) => ({ ...x, imagens: [...(x.imagens || []), ...imgs] }));
-    } catch { toast('Não consegui ler uma das imagens.', { type: 'error' }); }
+    const added = [];
+    for (const f of files) {
+      try {
+        const viewable = /^image\/(png|jpe?g|gif|webp|bmp|avif)$/i.test(f.type);
+        if (viewable) { added.push(await compressImage(f)); continue; }
+        if (f.size > 5 * 1024 * 1024) { toast(`"${f.name}" passa de 5 MB e não foi anexado.`, { type: 'error' }); continue; }
+        added.push({ name: f.name, type: f.type || 'application/octet-stream', data: await readAsDataURL(f) });
+      } catch { toast(`Não consegui ler "${f.name}".`, { type: 'error' }); }
+    }
+    setEv((x) => ({ ...x, imagens: [...(x.imagens || []), ...added] }));
     setUploading(false);
   };
 
@@ -574,12 +601,18 @@ function EventForm({ initial, onClose }) {
         )}
         <Field label="Anotações"><textarea className="input" rows={3} placeholder="Detalhes, o que levar…" value={ev.anotacao} onChange={(e) => set({ anotacao: e.target.value })} /></Field>
         <Field label="Link"><input className="input" type="url" placeholder="https://…" value={ev.url} onChange={(e) => set({ url: e.target.value })} /></Field>
-        <Field label="Imagens">
+        <Field label="Fotos e arquivos" hint="Imagens, PDF, Word, Excel… (até 5 MB por arquivo)">
           <div className="img-strip">
-            {(ev.imagens || []).map((img, i) => (
-              <div key={i} className="img-thumb"><img src={img} alt="" /><button type="button" onClick={() => set({ imagens: ev.imagens.filter((_, j) => j !== i) })} aria-label="Remover imagem"><X size={14} /></button></div>
-            ))}
-            <label className="img-add">{uploading ? <LoaderCircle size={20} className="spin" /> : <ImagePlus size={20} />}<span>Adicionar</span><input type="file" accept="image/*" multiple hidden onChange={onFiles} /></label>
+            {(ev.imagens || []).map((raw, i) => {
+              const a = attachInfo(raw, i);
+              return (
+                <div key={i} className="img-thumb" title={a.name}>
+                  {a.isImage ? <img src={a.src} alt="" /> : <span className="file-thumb"><FileText size={22} /><small>{a.ext}</small><em>{a.name}</em></span>}
+                  <button type="button" onClick={() => set({ imagens: ev.imagens.filter((_, j) => j !== i) })} aria-label={`Remover ${a.name}`}><X size={14} /></button>
+                </div>
+              );
+            })}
+            <label className="img-add">{uploading ? <LoaderCircle size={20} className="spin" /> : <ImagePlus size={20} />}<span>Adicionar</span><input type="file" accept="image/*,.heic,.heif,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" multiple hidden onChange={onFiles} /></label>
           </div>
         </Field>
         {error && <div className="alert alert-error">{error}</div>}
@@ -593,6 +626,9 @@ function EventView({ ev, occStart, list, onClose, onEdit, onDuplicate }) {
   const toast = useToast();
   const confirm = useConfirm();
   const [lightbox, setLightbox] = useState(null);
+  const atts = (ev.imagens || []).map(attachInfo);
+  const imgs = atts.filter((a) => a.isImage);
+  const docs = atts.filter((a) => !a.isImage);
   const mine = sameUser(ev.owner, loggedUser);
   const myRsvp = eventRsvps.find((r) => r.event_id === ev.id && sameUser(r.username, loggedUser))?.status;
   const guests = Array.from(new Set([...(list?.sharedWith || []), ...(ev.sharedWith || [])])).filter((g) => !sameUser(g, ev.owner));
@@ -639,8 +675,14 @@ function EventView({ ev, occStart, list, onClose, onEdit, onDuplicate }) {
         {ev.url && <li><LinkIcon size={18} /><a href={ev.url} target="_blank" rel="noreferrer" className="break">{ev.url}</a></li>}
       </ul>
       {ev.anotacao && <p className="note-box">{ev.anotacao}</p>}
-      {ev.imagens?.length > 0 && (
-        <div className="img-strip">{ev.imagens.map((img, i) => <button key={i} className="img-thumb" onClick={() => setLightbox(i)}><img src={img} alt={`Imagem ${i + 1}`} /></button>)}</div>
+      {atts.length > 0 && (
+        <div className="ev-photos">
+          {imgs.length > 0 && (
+            <button className="ev-cover" onClick={() => setLightbox(atts.indexOf(imgs[0]))} aria-label="Ver fotos"><img src={imgs[0].src} alt={ev.nome} />{imgs.length > 1 && <span><Images size={14} /> {imgs.length} fotos</span>}</button>
+          )}
+          {imgs.length > 1 && <div className="img-strip">{imgs.slice(1).map((a) => <button key={a.src.slice(-40) + a.name} className="img-thumb" onClick={() => setLightbox(atts.indexOf(a))}><img src={a.src} alt={a.name} loading="lazy" /></button>)}</div>}
+          {docs.length > 0 && <FileList files={docs} onPreview={(a) => setLightbox(atts.indexOf(a))} />}
+        </div>
       )}
       {!mine && (
         <div className="rsvp">
@@ -664,15 +706,7 @@ function EventView({ ev, occStart, list, onClose, onEdit, onDuplicate }) {
           </ul>
         </div>
       )}
-      {lightbox !== null && (
-        <div className="lightbox" onClick={() => setLightbox(null)}>
-          <button className="lb-close" aria-label="Fechar"><X size={22} /></button>
-          {ev.imagens.length > 1 && <button className="lb-nav l" onClick={(e) => { e.stopPropagation(); setLightbox((lightbox - 1 + ev.imagens.length) % ev.imagens.length); }} aria-label="Anterior"><ChevronLeft size={26} /></button>}
-          <img src={ev.imagens[lightbox]} alt="" onClick={(e) => e.stopPropagation()} />
-          {ev.imagens.length > 1 && <button className="lb-nav r" onClick={(e) => { e.stopPropagation(); setLightbox((lightbox + 1) % ev.imagens.length); }} aria-label="Próxima"><ChevronRight size={26} /></button>}
-          {ev.imagens.length > 1 && <span className="lb-count">{lightbox + 1} / {ev.imagens.length}</span>}
-        </div>
-      )}
+      {lightbox !== null && <Lightbox items={atts.map((a) => ({ ...a, caption: `${ev.nome} · ${a.name}` }))} index={lightbox} onClose={() => setLightbox(null)} />}
     </Sheet>
   );
 }
@@ -734,5 +768,160 @@ function ListSheet({ list, onClose, onDeleted }) {
         </Field>
       </div>
     </Sheet>
+  );
+}
+
+// ---------- Visualizador de fotos (setas, teclado e deslizar) ----------
+function Lightbox({ items, index, onClose, onCaption }) {
+  const [i, setI] = useState(index);
+  const touch = useRef(null);
+  const n = items.length;
+  const go = (d) => setI((x) => (x + d + n) % n);
+  useEffect(() => {
+    const k = (e) => {
+      if (e.key === 'ArrowRight') setI((x) => (x + 1) % n);
+      else if (e.key === 'ArrowLeft') setI((x) => (x - 1 + n) % n);
+      else if (e.key === 'Escape') { e.stopPropagation(); onClose(); }
+    };
+    window.addEventListener('keydown', k, true);
+    return () => window.removeEventListener('keydown', k, true);
+  }, [n, onClose]);
+  const it = items[i];
+  return (
+    <div className="lightbox" onClick={onClose}
+      onTouchStart={(e) => { touch.current = e.touches[0].clientX; }}
+      onTouchEnd={(e) => { if (touch.current === null) return; const dx = e.changedTouches[0].clientX - touch.current; if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1); touch.current = null; }}>
+      <button className="lb-close" aria-label="Fechar"><X size={22} /></button>
+      {n > 1 && <button className="lb-nav l" onClick={(e) => { e.stopPropagation(); go(-1); }} aria-label="Anterior"><ChevronLeft size={26} /></button>}
+      {it.isImage === false ? <FileStage it={it} /> : <img src={it.src} alt={it.caption || ''} onClick={(e) => e.stopPropagation()} />}
+      {n > 1 && <button className="lb-nav r" onClick={(e) => { e.stopPropagation(); go(1); }} aria-label="Próxima"><ChevronRight size={26} /></button>}
+      <div className="lb-caption" onClick={(e) => e.stopPropagation()}>
+        {it.caption && (onCaption ? <button onClick={() => onCaption(it)}>{it.caption} <ChevronRight size={14} /></button> : <span>{it.caption}</span>)}
+        {n > 1 && <small>{i + 1} / {n}</small>}
+      </div>
+    </div>
+  );
+}
+
+const MESES_C = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+function fmtDataCurtaEv(iso) { const d = dateFromISO(iso); return `${d.getDate()} ${MESES_C[d.getMonth()]}${d.getFullYear() !== new Date().getFullYear() ? ` ${d.getFullYear()}` : ''}`; }
+
+// Data relevante de um evento: a próxima ocorrência (se repete) ou a data de início
+function refDate(ev) {
+  if (ev.repeatType && ev.repeatType !== 'nenhum') {
+    const t = dateFromISO(todayISO());
+    const occ = occurrences(ev, t, addDays(t, 400));
+    if (occ.length) return isoFromDate(occ[0].start);
+  }
+  return ev.startDate;
+}
+const norm = (s) => (s || '').toString().normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+function SearchView({ events, listOfEv, onOpen }) {
+  const [q, setQ] = useState('');
+  const [filtro, setFiltro] = useState('todos');
+  const inputRef = useRef(null);
+  useEffect(() => { if (window.innerWidth >= 720) inputRef.current?.focus(); }, []);
+  const t = todayISO();
+  const terms = norm(q).split(/\s+/).filter(Boolean);
+  const results = events
+    .map((ev) => ({ ev, date: refDate(ev), list: listOfEv(ev) }))
+    .filter(({ ev, list }) => {
+      if (filtro === 'fotos' && !ev.imagens?.length) return false;
+      const hay = norm([ev.nome, ev.lugar, ev.anotacao, ev.categoria, list?.nome, ev.ownerName].join(' '));
+      return terms.every((w) => hay.includes(w));
+    });
+  const futuros = results.filter((r) => (r.ev.endDate || r.date) >= t).sort((a, b) => a.date.localeCompare(b.date));
+  const passados = results.filter((r) => (r.ev.endDate || r.date) < t).sort((a, b) => b.date.localeCompare(a.date));
+  const show = filtro === 'proximos' ? { futuros, passados: [] } : filtro === 'passados' ? { futuros: [], passados } : { futuros, passados };
+  const row = ({ ev, date, list }) => <EventRow key={ev.id + ev.owner} ev={ev} occStart={date} occEnd={date} day={date} list={list} showDate onClick={() => onOpen(ev, date)} />;
+  return (
+    <div className="search-view">
+      <div className="search search-lg"><Search size={18} /><input ref={inputRef} placeholder="Nome, local, anotação ou lista…" value={q} onChange={(e) => setQ(e.target.value)} />{q && <button className="icon-btn sm" onClick={() => setQ('')} aria-label="Limpar"><X size={16} /></button>}</div>
+      <div className="chip-wrap">
+        {[['todos', 'Todos'], ['proximos', 'Próximos'], ['passados', 'Passados'], ['fotos', '📎 Com anexos']].map(([v, l]) => (
+          <button key={v} className={`chip ${filtro === v ? 'on' : ''}`} onClick={() => setFiltro(v)}>{l}</button>
+        ))}
+      </div>
+      {!show.futuros.length && !show.passados.length ? (
+        <Empty icon="🔎" title="Nenhum evento encontrado" text={q ? `Nada com “${q}”. Tente outra palavra.` : 'Você ainda não tem eventos aqui.'} />
+      ) : (
+        <>
+          {show.futuros.length > 0 && <><h3 className="section-h">Próximos · {show.futuros.length}</h3><div className="ag-items">{show.futuros.map(row)}</div></>}
+          {show.passados.length > 0 && <><h3 className="section-h">Anteriores · {show.passados.length}</h3><div className="ag-items past-list">{show.passados.map(row)}</div></>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function PhotosView({ events, onOpen }) {
+  const [lb, setLb] = useState(null);
+  const groups = events.filter((ev) => ev.imagens?.length).map((ev) => ({ ev, date: ev.startDate, atts: ev.imagens.map(attachInfo) })).sort((a, b) => b.date.localeCompare(a.date));
+  const flat = groups.flatMap(({ ev, date, atts }) => atts.map((a) => ({ ...a, ev, date, caption: `${ev.icon} ${ev.nome} · ${a.isImage ? fmtDataCurtaEv(date) : a.name}` })));
+  if (!flat.length) return <Empty icon="🖼️" title="Nenhuma foto ou arquivo ainda" text="Adicione imagens ou documentos ao criar ou editar um evento — eles aparecem aqui reunidos." />;
+  const nImg = flat.filter((a) => a.isImage).length;
+  return (
+    <div className="photos-view">
+      <p className="muted small">{nImg} foto(s) · {flat.length - nImg} arquivo(s) · {groups.length} evento(s)</p>
+      {groups.map(({ ev, date, atts }) => (
+        <section key={ev.id + ev.owner} className="photo-group">
+          <button className="photo-head" onClick={() => onOpen(ev, date)} style={{ '--c': ev.color || 'var(--brand)' }}>
+            <span className="ev-ico">{ev.icon}</span>
+            <span className="ev-text"><strong>{ev.nome}</strong><small>{fmtDataCurtaEv(date)}{ev.lugar ? ` · ${ev.lugar}` : ''}</small></span>
+            <ChevronRight size={16} className="muted" />
+          </button>
+          {atts.some((a) => a.isImage) && (
+            <div className="photo-grid">
+              {atts.filter((a) => a.isImage).map((a) => {
+                const my = flat.findIndex((x) => x.ev === ev && x.src === a.src);
+                return <button key={my} className="photo-tile" onClick={() => setLb(my)}><img src={a.src} alt={ev.nome} loading="lazy" /></button>;
+              })}
+            </div>
+          )}
+          {atts.some((a) => !a.isImage) && <FileList files={atts.filter((a) => !a.isImage)} onPreview={(a) => setLb(flat.findIndex((x) => x.ev === ev && x.src === a.src))} />}
+        </section>
+      ))}
+      {lb !== null && <Lightbox items={flat} index={lb} onClose={() => setLb(null)} onCaption={(it) => { setLb(null); onOpen(it.ev, it.date); }} />}
+    </div>
+  );
+}
+
+// Lista de documentos com Abrir / Baixar
+function FileList({ files, onPreview }) {
+  return (
+    <ul className="file-list">
+      {files.map((a, i) => (
+        <li key={i}>
+          <button className="file-main" onClick={() => (a.isPdf && window.innerWidth >= 720 ? onPreview(a) : openAttachment(a))}>
+            <span className="file-ico"><FileText size={20} /><small>{a.ext}</small></span>
+            <span className="file-text"><strong>{a.name}</strong><small>{[a.ext, fmtSize(a.size)].filter(Boolean).join(' · ')}</small></span>
+          </button>
+          <button className="icon-btn sm" onClick={() => openAttachment(a)} title="Abrir em nova aba" aria-label={`Abrir ${a.name}`}><ExternalLink size={16} /></button>
+          <button className="icon-btn sm" onClick={() => downloadAttachment(a)} title="Baixar" aria-label={`Baixar ${a.name}`}><Download size={16} /></button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// Documento dentro do visualizador: PDF com prévia (desktop), demais com Abrir/Baixar
+function FileStage({ it }) {
+  const [url] = useState(() => (it.isPdf && window.innerWidth >= 720 ? blobUrlFor(it) : null));
+  useEffect(() => () => { if (url && url.startsWith('blob:')) URL.revokeObjectURL(url); }, [url]);
+  return (
+    <div className="file-stage" onClick={(e) => e.stopPropagation()}>
+      {url ? <iframe src={url} title={it.name} /> : (
+        <div className="file-card">
+          <FileText size={44} />
+          <strong>{it.name}</strong>
+          <small>{[it.ext, fmtSize(it.size)].filter(Boolean).join(' · ')}{it.mime.startsWith('image/') ? ' · formato que o navegador não mostra' : ''}</small>
+        </div>
+      )}
+      <div className="file-actions">
+        <button className="btn btn-on-brand" onClick={() => openAttachment(it)}><ExternalLink size={16} /> Abrir</button>
+        <button className="btn btn-on-brand" onClick={() => downloadAttachment(it)}><Download size={16} /> Baixar</button>
+      </div>
+    </div>
   );
 }

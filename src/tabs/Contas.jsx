@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, Plus, Pencil, Search, Check, HandCoins, ArrowRight, Trash2, LogOut, LoaderCircle, CircleCheck, Tags, X } from 'lucide-react';
+import { ArrowLeft, Plus, Pencil, Search, Check, HandCoins, ArrowRight, Trash2, LogOut, LoaderCircle, CircleCheck, Tags, X, Copy } from 'lucide-react';
 import { useApp } from '../lib/store';
 import { supabase } from '../lib/supabase';
 import { fmtBRL, parseUserMoney, todayISO, isoToBR, brToISO, MESES_LONGOS, sameUser, fmtDataCurta, fmtNum, isoFromDate, addDays, uid } from '../lib/utils';
-import { DEFAULT_EXP_CATS, catsOf, catOf, isMissingColumn } from '../lib/expenseCats';
+import { DEFAULT_EXP_CATS, catsOf, catOf, isMissingColumn, CATEGORIAS_SQL } from '../lib/expenseCats';
 import { participantes, calcBalances, simplify } from '../lib/split';
 import { Sheet, Field, Segmented, ColorSwatches, EmojiPicker, Avatar, AvatarStack, Empty, UserChips } from '../components/ui';
 import { useToast, useConfirm } from '../lib/hooks';
@@ -133,7 +133,7 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
         </div>
       </div>
 
-      <div className="balance-hero" style={{ '--g': grupo.cor || 'var(--brand)' }}>
+      <div className={`balance-hero ${bal > 0.005 ? 'state-pos' : bal < -0.005 ? 'state-neg' : ''}`} style={{ '--g': grupo.cor || 'var(--brand)' }}>
         <div className="bh-main">
           <span>{bal > 0.005 ? 'Você tem a receber' : bal < -0.005 ? 'Você deve' : 'Seu saldo'}</span>
           <strong className="num">{Math.abs(bal) > 0.005 ? fmtBRL(Math.abs(bal)) : 'Tudo certo 🎉'}</strong>
@@ -153,6 +153,8 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
         )}
         {pend.length > 0 && <button className="btn btn-on-brand" onClick={() => setSettleOpen(true)}><HandCoins size={16} /> Acertar contas</button>}
       </div>
+
+      {grupo.categorias === undefined && <SqlHelp compact />}
 
       <div className="filters">
         <Segmented value={filter} onChange={setFilter} options={[
@@ -286,7 +288,7 @@ function ExpenseSheet({ exp, grupo, members, onClose, onDelete, onManageCats }) 
       // banco sem a coluna de categoria: salva sem ela e avisa
       const rest = { ...full }; delete rest.categoria;
       ({ error: err } = await write(rest));
-      if (!err) toast('Salvo, mas sem categoria: falta atualizar o banco (veja supabase/categorias.sql).', { duration: 7000 });
+      if (!err) toast('Gasto salvo, mas sem a categoria: falta atualizar o banco (veja o aviso no topo do grupo).', { duration: 7000 });
     } else if (!err) toast(exp ? 'Gasto atualizado.' : 'Gasto lançado.');
     if (err) {
       toast('Erro ao salvar no servidor.', { type: 'error' });
@@ -366,7 +368,7 @@ function CategoriesSheet({ grupo, onClose }) {
     setSaving(true);
     const { error } = await supabase.from('grupos').update({ categorias: list }).eq('id', grupo.id);
     setSaving(false);
-    if (error) { toast(isMissingColumn(error) ? 'Falta atualizar o banco para salvar categorias (veja supabase/categorias.sql).' : 'Erro ao salvar.', { type: 'error', duration: 7000 }); return false; }
+    if (error) { toast(isMissingColumn(error) ? 'Falta atualizar o banco para salvar categorias — siga o passo acima.' : 'Erro ao salvar.', { type: 'error', duration: 7000 }); return false; }
     setGrupos((gs) => gs.map((g) => (g.id === grupo.id ? { ...g, categorias: list } : g)));
     return true;
   };
@@ -379,7 +381,7 @@ function CategoriesSheet({ grupo, onClose }) {
 
   return (
     <Sheet open onClose={onClose} title="Categorias" subtitle={`${grupo.icone} ${grupo.nome}`} size="sm">
-      {missing && <p className="info-line">Para criar categorias próprias, rode o arquivo <code>supabase/categorias.sql</code> no Supabase (uma vez só). As categorias padrão já funcionam.</p>}
+      {missing && <SqlHelp />}
       <div className="cat-manage">
         {DEFAULT_EXP_CATS.map((c) => <span key={c.id} className="cat-pill" style={{ '--c': c.cor }}>{c.icone} {c.nome}</span>)}
         {custom.map((c) => (
@@ -544,3 +546,32 @@ function GroupSheet({ grupo, members, onClose, onDeleted }) {
   );
 }
 
+
+// Ajuda para atualizar o banco (categorias): copia o SQL e explica onde colar
+function SqlHelp({ compact }) {
+  const toast = useToast();
+  const [open, setOpen] = useState(!compact);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(CATEGORIAS_SQL); toast('SQL copiado! Agora cole no Supabase.'); }
+    catch { toast('Não consegui copiar. Selecione o texto e copie manualmente.'); }
+  };
+  return (
+    <div className="sql-help">
+      <div className="sql-help-top">
+        <span>🛠️ <strong>Falta 1 passo para salvar as categorias</strong> — atualizar o banco (uma vez só).</span>
+        {compact && <button className="btn btn-link btn-sm" onClick={() => setOpen(!open)}>{open ? 'Ocultar' : 'Como fazer'}</button>}
+      </div>
+      {open && (
+        <>
+          <ol>
+            <li>Abra o projeto no <a href="https://supabase.com/dashboard" target="_blank" rel="noreferrer">Supabase</a> → menu <strong>SQL Editor</strong> → <strong>New query</strong>.</li>
+            <li>Cole o código abaixo e clique em <strong>Run</strong>.</li>
+            <li>Volte aqui e recarregue a página.</li>
+          </ol>
+          <pre>{CATEGORIAS_SQL}</pre>
+          <button className="btn btn-primary btn-sm" onClick={copy}><Copy size={15} /> Copiar SQL</button>
+        </>
+      )}
+    </div>
+  );
+}

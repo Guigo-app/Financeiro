@@ -52,8 +52,7 @@ export default function Login({ onLogin }) {
       <div className="login-blob login-blob-2" />
       <form className="login-card" onSubmit={submit} noValidate>
         <div className="login-mascot"><GuigoIcon /></div>
-        <h1>{mode === 'login' ? 'Oi! Bora organizar?' : 'Criar sua conta'}</h1>
-        <p className="muted">{mode === 'login' ? 'Entre para ver sua planilha, contas e eventos.' : 'Leva menos de um minuto.'}</p>
+        <h1 className="login-brand">{mode === 'login' ? 'APP GUIGO' : 'Criar conta'}</h1>
 
         {mode === 'signup' && (
           <label className="field">

@@ -6,10 +6,10 @@ import { MESES, MESES_LONGOS, fmtBRL, fmtBRLCompact } from '../lib/utils';
 import { monthValue, isOnCard } from '../lib/periods';
 import { Segmented, Stepper, Empty } from '../components/ui';
 
-// Paleta validada para daltonismo (rendas/despesas/investimentos) em claro e escuro
+// Cores da identidade do app: verde = rendas, vermelho = despesas, azul = investimentos
 const MARKS = {
-  light: { inc: '#0D9488', exp: '#EA580C', inv: '#4F46E5', grid: '#E2E8F0', axis: '#64748B', surface: '#FFFFFF' },
-  dark: { inc: '#0D9488', exp: '#EA580C', inv: '#818CF8', grid: '#1E293B', axis: '#94A3B8', surface: '#111827' },
+  light: { inc: '#10B981', exp: '#EF4444', inv: '#3B82F6', grid: '#E2E8F0', axis: '#64748B', surface: '#FFFFFF' },
+  dark: { inc: '#34D399', exp: '#F87171', inv: '#60A5FA', grid: '#1E293B', axis: '#94A3B8', surface: '#111827' },
 };
 
 export default function Graficos() {

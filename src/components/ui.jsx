@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ToastCtx, ConfirmCtx } from '../lib/hooks';
+import { useApp } from '../lib/store';
 import { X, ChevronLeft, ChevronRight, Check } from 'lucide-react';
 import { PALETA_CORES, LISTA_ICONES, initials, colorFromString } from '../lib/utils';
 
@@ -169,11 +170,13 @@ export function EmojiPicker({ value, onChange, color }) {
   );
 }
 
-export function Avatar({ name, username, size = 32, ring }) {
+export function Avatar({ name, username, size = 32, ring, src }) {
+  const app = useApp();
   const c = colorFromString(username || name);
+  const photo = src || (username && app?.avatars?.[username.toLowerCase()]);
   return (
     <span className={`avatar ${ring ? 'avatar-ring' : ''}`} style={{ '--av': c, width: size, height: size, fontSize: size * 0.4 }} title={name}>
-      {initials(name || username)}
+      {photo ? <img src={photo} alt={name || username} /> : initials(name || username)}
     </span>
   );
 }

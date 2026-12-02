@@ -1,10 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import OneSignal from 'react-onesignal';
-import { Table2, Users, CalendarDays, ChartColumn, Cloud, CloudOff, LoaderCircle, Palette, UserRound, Bell, LogOut, RefreshCw, Check } from 'lucide-react';
+import { Camera, PanelLeftClose, PanelLeftOpen, Table2, Users, CalendarDays, ChartColumn, Cloud, CloudOff, LoaderCircle, Palette, UserRound, Bell, LogOut, RefreshCw, Check } from 'lucide-react';
 import { supabase, normalizeUserData, emptyUserData, toRow, readCache, writeCache, clearCache } from './lib/supabase';
 import { applyTheme, parseTheme, serializeTheme, TEMAS_APP, MODOS } from './lib/theme';
 import { AppCtx } from './lib/store';
-import { sameUser, todayISO, eventsByDay, dateFromISO } from './lib/utils';
+import { sameUser, todayISO, eventsByDay, dateFromISO, cropSquare } from './lib/utils';
 import { FeedbackProvider, Sheet, ActionList, GuigoIcon, Avatar, Field, Segmented } from './components/ui';
 import { useToast, useMediaQuery } from './lib/hooks';
 import Login from './components/Login';
@@ -106,6 +106,8 @@ function Shell({ session, setSession, onLogout }) {
   const setTab = (t) => { setTabState(t); localStorage.setItem('fin_tab', t); };
   const [ano, setAno] = useState(new Date().getFullYear());
   const [profileOpen, setProfileOpen] = useState(false);
+  const [sideHidden, setSideHidden] = useState(() => localStorage.getItem('fin_side_hidden') !== '0');
+  const toggleSide = () => setSideHidden((h) => { localStorage.setItem('fin_side_hidden', h ? '0' : '1'); return !h; });
   const [themeOpen, setThemeOpen] = useState(false);
   const [editProfileOpen, setEditProfileOpen] = useState(false);
 
@@ -148,7 +150,7 @@ function Shell({ session, setSession, onLogout }) {
   const loadSocial = useCallback(async () => {
     const [{ data: users }, { data: all }, { data: rsvps }] = await Promise.all([
       supabase.from('app_users').select('id, username, name'),
-      supabase.from('user_data').select('username, eventos, categorias_eventos').neq('username', loggedUser),
+      supabase.from('user_data').select('username, eventos, categorias_eventos, item_groups').neq('username', loggedUser),
       supabase.from('app_rsvps').select('*'),
     ]);
     if (users) setAppUsers(users);
@@ -271,13 +273,19 @@ function Shell({ session, setSession, onLogout }) {
   }, [allEvents]);
 
   const me = appUsers.find((u) => sameUser(u.username, loggedUser));
+  const avatars = useMemo(() => {
+    const m = {};
+    allUsersData.forEach((r) => { const av = r.item_groups?.__settings?.avatar; if (av) m[r.username.toLowerCase()] = av; });
+    if (data.settings?.avatar) m[loggedUser.toLowerCase()] = data.settings.avatar;
+    return m;
+  }, [allUsersData, data.settings, loggedUser]);
   const fullName = (username) => appUsers.find((u) => sameUser(u.username, username))?.name || username;
   const userName = (username) => (sameUser(username, loggedUser) ? 'Você' : appUsers.find((u) => sameUser(u.username, username))?.name || username);
 
   const ctx = {
     loggedUser, loggedName: session.name, me, data, update, updateMany, ano, setAno,
     appUsers, allUsersData, eventRsvps, setEventRsvps, grupos, setGrupos, grupoMembros, setGrupoMembros,
-    sharedExpenses, setSharedExpenses, loadGroups, refreshAll, allLists, allEvents, userName, fullName, isDesktop,
+    sharedExpenses, setSharedExpenses, loadGroups, refreshAll, allLists, allEvents, userName, fullName, isDesktop, avatars,
   };
 
   const current = TABS.find((t) => t.id === tab) || TABS[0];
@@ -304,7 +312,7 @@ function Shell({ session, setSession, onLogout }) {
 
   return (
     <AppCtx.Provider value={ctx}>
-      <div className="app">
+      <div className={`app ${sideHidden ? 'side-hidden' : ''}`}>
         {/* Sidebar (tablet/desktop) */}
         <aside className="sidebar">
           <div className="brand">
@@ -328,13 +336,25 @@ function Shell({ session, setSession, onLogout }) {
 
         <div className="main-col">
           <header className="topbar">
+            <button className="icon-btn side-toggle" onClick={toggleSide} aria-label={sideHidden ? 'Mostrar menu lateral' : 'Ocultar menu lateral'} title={sideHidden ? 'Mostrar menu lateral' : 'Ocultar menu lateral'}>
+              {sideHidden ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={20} />}
+            </button>
             <button className="topbar-avatar" onClick={() => setProfileOpen(true)} aria-label="Perfil">
-              <GuigoIcon />
+              {data.settings?.avatar ? <img src={data.settings.avatar} alt="Seu perfil" /> : <GuigoIcon />}
             </button>
             <div className="topbar-titles">
               <h1>{current.title}</h1>
-              <span>{current.sub}</span>
+              <span className="app-tag">APP GUIGO</span>
             </div>
+            {sideHidden && (
+              <nav className="top-tabs" aria-label="Abas">
+                {TABS.map((t) => (
+                  <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)} title={t.label}>
+                    <t.icon size={18} /><span>{t.label}</span>
+                  </button>
+                ))}
+              </nav>
+            )}
             {syncPill()}
           </header>
 
@@ -387,7 +407,8 @@ function Shell({ session, setSession, onLogout }) {
 
       <ThemeSheet open={themeOpen} onClose={() => setThemeOpen(false)} value={data.theme} onChange={(v) => update('theme', v)} />
       {editProfileOpen && (
-        <EditProfile session={session} onClose={() => setEditProfileOpen(false)} onSaved={(s) => { setSession(s); refreshAll(); }} />
+        <EditProfile session={session} avatar={data.settings?.avatar} onAvatar={(v) => update('settings', (s) => ({ ...s, avatar: v || undefined }))}
+          onClose={() => setEditProfileOpen(false)} onSaved={(s) => { setSession(s); refreshAll(); }} />
       )}
     </AppCtx.Provider>
   );
@@ -414,7 +435,7 @@ function ThemeSheet({ open, onClose, value, onChange }) {
   );
 }
 
-function EditProfile({ session, onClose, onSaved }) {
+function EditProfile({ session, avatar, onAvatar, onClose, onSaved }) {
   const toast = useToast();
   const [name, setName] = useState(session.name);
   const [user, setUser] = useState(session.username);
@@ -453,6 +474,20 @@ function EditProfile({ session, onClose, onSaved }) {
   return (
     <Sheet open onClose={onClose} title="Editar perfil" subtitle="Sua conta" size="sm"
       footer={<><button className="btn btn-ghost" onClick={onClose}>Cancelar</button><button className="btn btn-primary" onClick={save} disabled={saving}>{saving && <LoaderCircle size={16} className="spin" />}Salvar</button></>}>
+      <div className="profile-photo">
+        <Avatar name={name} username={session.username} size={88} src={avatar} />
+        <div className="profile-photo-actions">
+          <label className="btn btn-ghost btn-sm"><Camera size={15} /> {avatar ? 'Trocar foto' : 'Adicionar foto'}
+            <input type="file" accept="image/*" hidden onChange={async (e) => {
+              const f = e.target.files?.[0]; e.target.value = '';
+              if (!f) return;
+              try { onAvatar(await cropSquare(f)); toast('Foto atualizada!'); } catch { toast('Não consegui ler essa imagem. Tente JPG ou PNG.', { type: 'error' }); }
+            }} />
+          </label>
+          {avatar && <button className="btn btn-link btn-sm" onClick={() => onAvatar(null)}>Remover foto</button>}
+          <small className="muted">Aparece para você e para quem divide grupos e eventos com você.</small>
+        </div>
+      </div>
       <Field label="Nome de exibição"><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></Field>
       <Field label="Usuário" hint="É o que você usa para entrar."><div className="input-affix"><span className="affix">@</span><input className="input" autoCapitalize="none" value={user} onChange={(e) => setUser(e.target.value)} /></div></Field>
       <Field label="Nova senha" hint="Deixe em branco para manter a atual."><input className="input" type="password" autoComplete="new-password" value={pass} onChange={(e) => setPass(e.target.value)} /></Field>

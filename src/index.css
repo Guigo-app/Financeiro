@@ -762,3 +762,149 @@ code { font-size: 12.5px; background: var(--surface-3); padding: 1px 5px; border
   .cat-tile span { font-size: 21px; height: 24px; }
   .cat-tile small { font-size: 10.5px; }
 }
+
+.login-card h1.login-brand { font-size: 28px; font-weight: 800; letter-spacing: .02em; color: var(--text); }
+
+/* ============ Menu lateral recolhível ============ */
+.side-toggle, .top-tabs { display: none; }
+@media (min-width: 720px) {
+  .side-toggle { display: inline-flex; margin-left: -10px; }
+  .app.side-hidden { grid-template-columns: 1fr; }
+  .app.side-hidden .sidebar { display: none; }
+  .app.side-hidden .topbar-avatar { display: block; }
+  .top-tabs { display: flex; gap: 4px; background: var(--surface-3); padding: 3px; border-radius: 12px; }
+  .top-tabs button { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 9px; font-size: 13.5px; font-weight: 700; color: var(--text-2); }
+  .top-tabs button.on { background: var(--surface); color: var(--brand-text); box-shadow: var(--shadow-sm); }
+  .top-tabs button:not(.on):hover { color: var(--text); }
+}
+@media (min-width: 720px) and (max-width: 1099px) { .top-tabs button span { display: none; } }
+
+/* ============ Fotos e busca nos eventos ============ */
+.ev-thumb { position: relative; width: 44px; height: 44px; border-radius: 10px; overflow: hidden; flex-shrink: 0; border: 1px solid var(--line); }
+.ev-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ev-thumb b { position: absolute; right: 2px; bottom: 2px; font-size: 10px; background: rgba(0,0,0,.65); color: #fff; padding: 0 4px; border-radius: 6px; }
+.tg-cam { display: inline; margin-left: 4px; vertical-align: -1px; opacity: .9; }
+.ev-photos { display: flex; flex-direction: column; gap: 8px; }
+.ev-cover { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--r-lg); overflow: hidden; background: var(--surface-3); }
+.ev-cover img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .3s; }
+.ev-cover:hover img { transform: scale(1.02); }
+.ev-cover span { position: absolute; right: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 700; color: #fff; background: rgba(0,0,0,.6); padding: 4px 10px; border-radius: 99px; }
+.lb-caption { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: 90vw; }
+.lb-caption button, .lb-caption span { display: inline-flex; align-items: center; gap: 4px; color: #fff; font-weight: 700; font-size: 14px; background: rgba(0,0,0,.55); padding: 6px 14px; border-radius: 99px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 90vw; }
+.lb-caption button:hover { background: rgba(0,0,0,.8); }
+.lb-caption small { color: rgba(255,255,255,.8); font-weight: 700; font-size: 12px; }
+.search-view { display: flex; flex-direction: column; gap: 12px; max-width: 820px; }
+.search-lg { height: 48px; border-radius: 14px; flex: none; }
+.search-lg input { font-size: 16px; }
+.search-view .section-h { margin: 8px 0 0; }
+.past-list { opacity: .75; }
+.photos-view { display: flex; flex-direction: column; gap: 18px; }
+.photo-group { display: flex; flex-direction: column; gap: 8px; }
+.photo-head { display: flex; align-items: center; gap: 12px; text-align: left; padding: 4px; border-radius: 12px; }
+.photo-head:hover { background: var(--surface-2); }
+.photo-head .ev-ico { background: color-mix(in srgb, var(--c) 15%, var(--surface)); }
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+@media (max-width: 719px) { .photo-grid { grid-template-columns: repeat(3, 1fr); gap: 4px; } }
+.photo-tile { aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: var(--surface-3); }
+@media (max-width: 719px) { .photo-tile { border-radius: 8px; } }
+.photo-tile img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .25s; }
+.photo-tile:hover img { transform: scale(1.04); }
+
+/* ============ Anexos ============ */
+.ev-thumb-file { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; background: var(--surface-3); color: var(--text-2); }
+.ev-thumb-file small { font-size: 8.5px; font-weight: 800; }
+.file-thumb { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; background: var(--surface-2); color: var(--text-2); padding: 4px; }
+.file-thumb small { font-size: 10px; font-weight: 800; }
+.file-thumb em { font-size: 9.5px; font-style: normal; color: var(--muted); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file-list { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.file-list li { display: flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: var(--r); padding: 4px 6px 4px 4px; background: var(--surface); }
+.file-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left; padding: 4px; border-radius: 10px; }
+.file-main:hover { background: var(--surface-2); }
+.file-ico { width: 40px; height: 40px; border-radius: 10px; background: var(--brand-softer); color: var(--brand-text); display: flex; flex-direction: column; align-items: center; justify-content: center; flex-shrink: 0; }
+.file-ico small { font-size: 8.5px; font-weight: 800; }
+.file-text { min-width: 0; display: flex; flex-direction: column; }
+.file-text strong { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file-text small { font-size: 12px; color: var(--muted); }
+.file-stage { display: flex; flex-direction: column; align-items: center; gap: 14px; width: min(92vw, 960px); }
+.file-stage iframe { width: 100%; height: 78vh; border: 0; border-radius: 10px; background: #fff; }
+.file-card { background: var(--surface); color: var(--text); border-radius: 20px; padding: 32px 28px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; max-width: 420px; }
+.file-card strong { font-size: 16px; word-break: break-word; }
+.file-card small { color: var(--muted); }
+.file-actions { display: flex; gap: 10px; }
+
+/* ============ Foto de perfil ============ */
+.avatar { overflow: hidden; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.topbar-avatar { overflow: hidden; }
+.topbar-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
+.profile-photo { display: flex; align-items: center; gap: 16px; padding-bottom: 6px; }
+.profile-photo .avatar { font-size: 32px !important; box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--brand); }
+.profile-photo-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.profile-photo-actions label { cursor: pointer; }
+.profile-photo-actions small { font-size: 12px; }
+
+.sql-help { background: color-mix(in srgb, var(--warn) 10%, var(--surface)); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); border-radius: var(--r-lg); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; font-size: 14px; }
+.sql-help-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.sql-help ol { padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.sql-help pre { background: var(--surface-3); border-radius: 10px; padding: 10px 12px; font-size: 12.5px; white-space: pre-wrap; word-break: break-word; }
+.sql-help .btn { align-self: flex-start; }
+
+/* =====================================================================
+   IDENTIDADE ORIGINAL DO APP GUIGO
+   barra superior na cor do tema, abas no topo, fundo tingido,
+   verde/vermelho/azul para rendas/despesas/investimentos
+   ===================================================================== */
+:root {
+  --inc: #059669; --exp: #DC2626; --inv: #2563EB;
+  --pos: #059669; --neg: #DC2626;
+  --pos-soft: #ECFDF5; --neg-soft: #FEF2F2;
+  --bg: color-mix(in srgb, var(--brand) 7%, #FFFFFF);
+  --line: color-mix(in srgb, var(--brand) 12%, #E5E9F0);
+  --line-2: color-mix(in srgb, var(--brand) 22%, #D5DCE6);
+  --surface-2: color-mix(in srgb, var(--brand) 3%, #F8FAFC);
+  --header-bg: var(--brand); --header-ink: var(--on-brand);
+}
+:root[data-theme='dark'] {
+  --inc: #34D399; --exp: #F87171; --inv: #60A5FA;
+  --pos: #34D399; --neg: #F87171;
+  --pos-soft: rgba(16,185,129,.12); --neg-soft: rgba(239,68,68,.12);
+  --bg: #030712; --surface: #111827; --surface-2: #172033; --surface-3: #1F2937;
+  --line: #1F2937; --line-2: #374151;
+  --header-bg: #1F2937; --header-ink: #FFFFFF;
+}
+
+/* Barra superior */
+.topbar { background: var(--header-bg); color: var(--header-ink); border-bottom: 0; box-shadow: 0 4px 20px rgba(0,0,0,.06); }
+.topbar-titles h1 { color: var(--header-ink); letter-spacing: -.04em; }
+.topbar-titles .app-tag { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: color-mix(in srgb, var(--header-ink) 72%, transparent); }
+.topbar-avatar { background: rgba(255,255,255,.2); padding: 2px; width: 44px; height: 44px; }
+.topbar .icon-btn { color: var(--header-ink); }
+.topbar .icon-btn:hover { background: rgba(255,255,255,.18); color: var(--header-ink); }
+.topbar .sync { background: rgba(255,255,255,.16); color: var(--header-ink); }
+.topbar .sync-error { background: #FEE2E2; color: #B91C1C; }
+@media (min-width: 720px) {
+  .top-tabs { background: rgba(255,255,255,.14); padding: 4px; border-radius: 12px; margin-left: auto; }
+  .top-tabs button { color: color-mix(in srgb, var(--header-ink) 78%, transparent); }
+  .top-tabs button:not(.on):hover { color: var(--header-ink); background: rgba(255,255,255,.08); }
+  .top-tabs button.on { background: #FFFFFF; color: var(--brand-strong); box-shadow: 0 2px 6px rgba(0,0,0,.08); }
+  :root[data-theme='dark'] .top-tabs button.on { background: var(--brand); color: var(--on-brand); }
+}
+
+/* Navegação inferior (celular), como no original */
+.bottom-nav button { border-top: 3px solid transparent; }
+.bottom-nav button.on { border-top-color: var(--brand); background: var(--brand-softer); }
+.bottom-nav button.on .bn-ico { background: transparent; }
+
+/* Saldo: verde quando positivo, vermelho quando negativo */
+.kpi-saldo, .saldo-card { background: linear-gradient(135deg, #10B981, #059669); color: #fff; box-shadow: 0 6px 18px rgba(16,185,129,.28); }
+.kpi-saldo .kpi-label, .kpi-saldo .kpi-sub { color: rgba(255,255,255,.85); }
+.kpi-saldo.neg, .saldo-card.neg { background: linear-gradient(135deg, #EF4444, #DC2626); box-shadow: 0 6px 18px rgba(239,68,68,.28); }
+
+/* Contas: cartão de saldo do grupo verde (te devem) / vermelho (você deve) */
+.balance-hero.state-pos { background: linear-gradient(135deg, #10B981, #059669); color: #fff; box-shadow: 0 10px 28px rgba(16,185,129,.28); }
+.balance-hero.state-neg { background: linear-gradient(135deg, #EF4444, #DC2626); color: #fff; box-shadow: 0 10px 28px rgba(239,68,68,.28); }
+.balance-hero.state-pos .btn-on-brand, .balance-hero.state-neg .btn-on-brand { background: #fff; color: #0F172A; }
+
+/* Login como o original: fundo na cor do tema e cartão bem arredondado */
+.login-card { border-radius: 40px; }
+.login-signup .login-card { border-radius: 24px; }

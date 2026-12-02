@@ -17,3 +17,6 @@ export const catsOf = (grupo) => [...DEFAULT_EXP_CATS, ...((grupo?.categorias ||
 export const catOf = (grupo, id) => catsOf(grupo).find((c) => c.id === id) || null;
 // O banco ainda não tem as colunas de categoria?
 export const isMissingColumn = (error) => !!error && (error.code === 'PGRST204' || /categoria/i.test(error.message || ''));
+
+export const CATEGORIAS_SQL = `alter table shared_expenses add column if not exists categoria text;
+alter table grupos add column if not exists categorias jsonb default '[]'::jsonb;`;
