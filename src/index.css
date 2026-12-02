@@ -908,3 +908,13 @@ code { font-size: 12.5px; background: var(--surface-3); padding: 1px 5px; border
 /* Login como o original: fundo na cor do tema e cartão bem arredondado */
 .login-card { border-radius: 40px; }
 .login-signup .login-card { border-radius: 24px; }
+
+/* ============ Planilha em tela cheia (só a tabela) ============ */
+.focus-mode { position: fixed; inset: 0; z-index: 900; background: var(--bg); max-width: none; margin: 0; padding: 10px 12px calc(10px + var(--safe-b)); padding-top: max(10px, env(safe-area-inset-top)); display: flex; flex-direction: column; height: 100dvh; }
+.focus-mode > .toolbar, .focus-mode > .kpis, .focus-mode > .card-strip, .focus-mode > .table-hint, .focus-mode > .fab { display: none !important; }
+.focus-mode .sheet-table-wrap { margin: 0 !important; border-radius: var(--r) !important; border: 1px solid var(--line) !important; }
+.focus-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+.focus-bar .stepper { height: 36px; }
+.focus-saldo { font-size: 13.5px; font-weight: 700; color: var(--text-2); }
+.focus-saldo.pos strong { color: var(--pos); } .focus-saldo.neg strong { color: var(--neg); }
+.focus-mode ~ .select-bar, .focus-mode .select-bar { z-index: 950; bottom: 16px; }

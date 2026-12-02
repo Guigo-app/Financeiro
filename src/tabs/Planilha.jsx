@@ -1,8 +1,8 @@
-import { Fragment, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   TrendingUp, TrendingDown, PiggyBank, Plus, MoreHorizontal, ChevronDown, ChevronRight, Check, StickyNote, Pencil, Palette,
   ArrowUp, ArrowDown, Repeat, Trash2, Layers, Ungroup, SquareCheck, FolderPlus, Copy, Download, X, GripVertical, Eraser, Tag,
-  CreditCard, SlidersHorizontal, Target, PiggyBank as Reserve, Undo2, Split,
+  CreditCard, SlidersHorizontal, Target, Maximize2, Minimize2, PiggyBank as Reserve, Undo2, Split,
 } from 'lucide-react';
 import { useApp } from '../lib/store';
 import { MESES, parseMoney, parseUserMoney, fmtNum, fmtBRL, clone, uid } from '../lib/utils';
@@ -45,6 +45,26 @@ export default function Planilha() {
   const [catSheet, setCatSheet] = useState(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
+  const [focus, setFocus] = useState(false);
+
+  // Tela cheia: só a tabela do ano. Usa a tela cheia do navegador quando disponível.
+  const enterFocus = () => {
+    setView('ano');
+    setFocus(true);
+    document.documentElement.requestFullscreen?.().catch(() => {});
+  };
+  const exitFocus = () => {
+    setFocus(false);
+    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  };
+  useEffect(() => {
+    if (!focus) return;
+    const onFs = () => { if (!document.fullscreenElement) setFocus(false); };
+    const onKey = (e) => { if (e.key === 'Escape' && !document.querySelector('.sheet-overlay')) setFocus(false); };
+    document.addEventListener('fullscreenchange', onFs);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('fullscreenchange', onFs); document.removeEventListener('keydown', onKey); };
+  }, [focus]);
   const dragRef = useRef(null);
 
   const anoKey = `ano_${ano}`;
@@ -435,13 +455,24 @@ export default function Planilha() {
   });
 
   return (
-    <div className={`page ${view === 'ano' ? 'page-fill' : ''}`}>
+    <div className={`page ${view === 'ano' ? 'page-fill' : ''} ${focus ? 'focus-mode' : ''}`}>
+      {focus && (
+        <div className="focus-bar">
+          <Stepper label={ano} onPrev={() => setAno(ano - 1)} onNext={() => setAno(ano + 1)} onLabelClick={() => setAno(curYear)} />
+          <span className={`focus-saldo ${r.saldo < 0 ? 'neg' : 'pos'}`}>Saldo {ano}: <strong className="num">{fmtBRL(r.saldo)}</strong></span>
+          <div className="toolbar-end">
+            <button className="btn btn-ghost btn-sm hide-sm" onClick={() => setAddItem({ tipo: 'Gastos' })}><Plus size={15} /> Item</button>
+            <button className="btn btn-primary btn-sm" onClick={exitFocus}><Minimize2 size={15} /> Sair da tela cheia</button>
+          </div>
+        </div>
+      )}
       <div className="toolbar">
         <Segmented value={view} onChange={setView} options={[{ value: 'mes', label: quinz ? 'Quinzena' : 'Mês' }, { value: 'ano', label: 'Ano' }]} />
         {view === 'mes'
           ? <Stepper wide label={isDesktop ? `${cur.long} ${ano}` : `${cur.short} ${ano}`} onPrev={() => stepPeriod(-1)} onNext={() => stepPeriod(1)} onLabelClick={goToday} />
           : <Stepper label={ano} onPrev={() => setAno(ano - 1)} onNext={() => setAno(ano + 1)} onLabelClick={() => setAno(curYear)} />}
         <div className="toolbar-end">
+          <button className="btn btn-ghost" onClick={enterFocus} title="Mostrar só a tabela, ocupando a tela inteira"><Maximize2 size={16} /><span className="hide-sm">Tela cheia</span></button>
           <button className="btn btn-ghost hide-sm" onClick={() => setConfigOpen(true)}><SlidersHorizontal size={16} /> Personalizar</button>
           <button className="btn btn-primary hide-sm" onClick={() => setAddItem({ tipo: 'Gastos' })}><Plus size={16} /> Item</button>
           <button className="icon-btn icon-btn-outline" onClick={() => setMoreOpen(true)} aria-label="Mais opções"><MoreHorizontal size={18} /></button>

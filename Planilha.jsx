@@ -1,10 +1,12 @@
-import { Fragment, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   TrendingUp, TrendingDown, PiggyBank, Plus, MoreHorizontal, ChevronDown, ChevronRight, Check, StickyNote, Pencil, Palette,
   ArrowUp, ArrowDown, Repeat, Trash2, Layers, Ungroup, SquareCheck, FolderPlus, Copy, Download, X, GripVertical, Eraser, Tag,
+  CreditCard, SlidersHorizontal, Target, Maximize2, Minimize2, PiggyBank as Reserve, Undo2, Split,
 } from 'lucide-react';
 import { useApp } from '../lib/store';
-import { MESES, MESES_LONGOS, parseMoney, parseUserMoney, fmtNum, fmtBRL, clone } from '../lib/utils';
+import { MESES, parseMoney, parseUserMoney, fmtNum, fmtBRL, clone, uid } from '../lib/utils';
+import { periodsOf, isOnCard, PAGAMENTOS } from '../lib/periods';
 import { Sheet, ActionList, Field, Segmented, Stepper, ColorSwatches, Empty } from '../components/ui';
 import { useToast, useConfirm, useLongPress } from '../lib/hooks';
 
@@ -14,23 +16,55 @@ const BASE_SECTIONS = [
   { key: 'Investimentos', label: 'Investimentos', op: 'subtracao', color: 'var(--inv)', Icon: PiggyBank, falta: 'A investir', feito: 'investido' },
 ];
 
+function currentPeriodIndex(settings) {
+  const d = new Date();
+  return settings?.periodo === 'quinzenal' ? d.getMonth() * 2 + (d.getDate() > 15 ? 1 : 0) : d.getMonth();
+}
+
 export default function Planilha() {
   const { data, update, updateMany, ano, setAno, isDesktop } = useApp();
   const toast = useToast();
   const confirm = useConfirm();
+  const settings = data.settings;
+  const periods = periodsOf(settings);
+  const P = periods.length;
+  const quinz = settings.periodo === 'quinzenal';
+
   const [view, setViewState] = useState(() => localStorage.getItem('fin_planilha_view') || (window.innerWidth >= 1024 ? 'ano' : 'mes'));
   const setView = (v) => { setViewState(v); localStorage.setItem('fin_planilha_view', v); };
-  const [mesIdx, setMesIdx] = useState(new Date().getMonth());
+  const [pIdxRaw, setPIdx] = useState(() => currentPeriodIndex(settings));
+  const pIdx = Math.min(pIdxRaw, P - 1);
   const [collapsed, setCollapsed] = useState({});
   const [showFalta, setShowFalta] = useState({});
   const [showSaldoExtra, setShowSaldoExtra] = useState(false);
-  const [selection, setSelection] = useState(null); // { tipo, items: [] }
-  const [itemSheet, setItemSheet] = useState(null); // { tipo, item }
-  const [cellSheet, setCellSheet] = useState(null); // { tipo, item, mes }
-  const [sectionSheet, setSectionSheet] = useState(null); // section key
-  const [addItem, setAddItem] = useState(null); // { tipo }
-  const [catSheet, setCatSheet] = useState(null); // { edit?: name }
+  const [selection, setSelection] = useState(null);
+  const [itemSheet, setItemSheet] = useState(null);
+  const [cellSheet, setCellSheet] = useState(null);
+  const [sectionSheet, setSectionSheet] = useState(null);
+  const [addItem, setAddItem] = useState(null);
+  const [catSheet, setCatSheet] = useState(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [configOpen, setConfigOpen] = useState(false);
+  const [focus, setFocus] = useState(false);
+
+  // Tela cheia: só a tabela do ano. Usa a tela cheia do navegador quando disponível.
+  const enterFocus = () => {
+    setView('ano');
+    setFocus(true);
+    document.documentElement.requestFullscreen?.().catch(() => {});
+  };
+  const exitFocus = () => {
+    setFocus(false);
+    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  };
+  useEffect(() => {
+    if (!focus) return;
+    const onFs = () => { if (!document.fullscreenElement) setFocus(false); };
+    const onKey = (e) => { if (e.key === 'Escape' && !document.querySelector('.sheet-overlay')) setFocus(false); };
+    document.addEventListener('fullscreenchange', onFs);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('fullscreenchange', onFs); document.removeEventListener('keydown', onKey); };
+  }, [focus]);
   const dragRef = useRef(null);
 
   const anoKey = `ano_${ano}`;
@@ -45,56 +79,106 @@ export default function Planilha() {
   ], [cfgs]);
   const sectionOf = (key) => sections.find((s) => s.key === key);
   const allItemNames = useMemo(() => Object.values(categorias).flat(), [categorias]);
+  const cardOfItem = (item) => settings.cartoes.find((c) => `cartao:${c.id}` === settings.itens?.[item]?.pagamento);
+  const cardByInvoice = (item) => settings.cartoes.find((c) => c.item === item);
 
   // ---------- Leitura ----------
-  const val = (mes, item) => parseMoney(valores[anoKey]?.[mes]?.[item]);
-  const raw = (mes, item) => valores[anoKey]?.[mes]?.[item] ?? '';
-  const isChecked = (mes, item) => !!checks[anoKey]?.[mes]?.[item];
-  const nota = (mes, item) => notas[anoKey]?.[mes]?.[item] || '';
-  const total = (mes, items = [], filtro = 'todos') => items.reduce((acc, it) => {
-    const c = isChecked(mes, it);
+  const valIn = (ak, pk, item) => parseMoney(valores[ak]?.[pk]?.[item]);
+  const checkedIn = (ak, pk, item) => !!checks[ak]?.[pk]?.[item];
+  const val = (pk, item) => valIn(anoKey, pk, item);
+  const raw = (pk, item) => valores[anoKey]?.[pk]?.[item] ?? '';
+  const isChecked = (pk, item) => checkedIn(anoKey, pk, item);
+  const nota = (pk, item) => notas[anoKey]?.[pk]?.[item] || '';
+
+  const totalIn = (ak, pk, items = [], filtro = 'todos') => items.reduce((acc, it) => {
+    if (isOnCard(settings, it)) return acc;
+    const c = checkedIn(ak, pk, it);
     if (filtro === 'validados' && !c) return acc;
     if (filtro === 'pendentes' && c) return acc;
-    return acc + val(mes, it);
+    return acc + valIn(ak, pk, it);
   }, 0);
-  const saldo = (mes, filtro = 'todos') => sections.reduce((acc, s) => {
-    const t = total(mes, categorias[s.key], filtro);
+  const total = (pk, items, filtro) => totalIn(anoKey, pk, items, filtro);
+  const ownSaldoIn = (ak, pk, filtro = 'todos') => sections.reduce((acc, s) => {
+    const t = totalIn(ak, pk, categorias[s.key], filtro);
     return s.op === 'soma' ? acc + t : acc - t;
   }, 0);
-  const saldoAcumulado = (idx) => MESES.slice(0, idx + 1).reduce((a, m) => a + saldo(m), 0);
+
+  // Saldo remanescente: o confirmado acumulado de todos os períodos anteriores entra no período seguinte
+  const carry = useMemo(() => {
+    const out = Array(P).fill(0);
+    if (!settings.remanescente) return out;
+    const years = Object.keys(valores).map((k) => Number(k.replace('ano_', ''))).filter((y) => !isNaN(y) && y < ano);
+    let acc = 0;
+    for (let y = Math.min(ano, ...years); y < ano; y++) periods.forEach((p) => { acc += ownSaldoIn(`ano_${y}`, p.key, 'validados'); });
+    periods.forEach((p, i) => { out[i] = acc; acc += ownSaldoIn(anoKey, p.key, 'validados'); });
+    return out;
+  }, [data, ano, settings.periodo, settings.remanescente]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const saldo = (i, filtro = 'todos') => ownSaldoIn(anoKey, periods[i].key, filtro) + carry[i];
+  const saldoAcumulado = (i) => periods.slice(0, i + 1).reduce((a, p) => a + ownSaldoIn(anoKey, p.key), 0) + (settings.remanescente ? carry[0] : 0);
+
+  // período seguinte (atravessa o ano)
+  const nextPeriod = (i) => (i + 1 < P ? { ak: anoKey, pk: periods[i + 1].key } : { ak: `ano_${ano + 1}`, pk: periods[0].key });
+  const reservaPara = (i) => {
+    const { ak, pk } = nextPeriod(i);
+    return allItemNames.filter((it) => settings.itens?.[it]?.reserva).reduce((a, it) => a + valIn(ak, pk, it), 0);
+  };
+  const metaInfo = (item) => {
+    const meta = settings.itens?.[item]?.meta;
+    if (!meta) return null;
+    let acc = 0;
+    Object.keys(valores).forEach((ak) => Object.keys(valores[ak] || {}).forEach((pk) => { if (checkedIn(ak, pk, item)) acc += Math.abs(valIn(ak, pk, item)); }));
+    return { meta, acc, pct: Math.min(100, Math.round((acc / meta) * 100)) };
+  };
+  const cardInfo = (card) => {
+    let usado = 0;
+    const curY = new Date().getFullYear();
+    const curP = currentPeriodIndex(settings);
+    Object.keys(valores).forEach((ak) => {
+      const y = Number(ak.replace('ano_', ''));
+      if (isNaN(y) || y < curY) return;
+      periods.forEach((p, i) => { if (y === curY && i < curP) return; if (!checkedIn(ak, p.key, card.item)) usado += Math.abs(valIn(ak, p.key, card.item)); });
+    });
+    return { usado, livre: (card.limite || 0) - usado };
+  };
+  const comprasNoCartao = (card, pk) => allItemNames.filter((it) => cardOfItem(it)?.id === card.id).reduce((a, it) => a + val(pk, it), 0);
 
   // ---------- Escrita ----------
-  const setYearMonth = (field, mes, item, value) => update(field, (prev) => {
-    const y = { ...(prev[anoKey] || {}) };
-    const m = { ...(y[mes] || {}) };
+  const setCell = (field, ak, pk, item, value) => update(field, (prev) => {
+    const y = { ...(prev[ak] || {}) };
+    const m = { ...(y[pk] || {}) };
     if (value === undefined || value === '' || value === false) delete m[item]; else m[item] = value;
-    y[mes] = m;
-    return { ...prev, [anoKey]: y };
+    y[pk] = m;
+    return { ...prev, [ak]: y };
   });
-  const setRaw = (mes, item, text) => setYearMonth('valores', mes, item, text.replace(/[^\d.,-]/g, ''));
-  const commitValor = (mes, item, text) => {
-    if (!text || !String(text).trim()) return setYearMonth('valores', mes, item, '');
-    const n = parseUserMoney(text);
-    if (n === null) return setYearMonth('valores', mes, item, '');
-    setYearMonth('valores', mes, item, fmtNum(n));
-  };
-  const toggleCheck = (mes, item) => setYearMonth('checks', mes, item, !isChecked(mes, item));
-  const setNota = (mes, item, text) => setYearMonth('notas', mes, item, text.trim());
+  const setYearMonth = (field, pk, item, value) => setCell(field, anoKey, pk, item, value);
+  const setRaw = (pk, item, text) => setYearMonth('valores', pk, item, text.replace(/[^\d.,-]/g, ''));
+  const fmtInput = (text) => { const n = parseUserMoney(text); return n === null ? '' : fmtNum(n); };
+  const commitValor = (pk, item, text) => setYearMonth('valores', pk, item, text && String(text).trim() ? fmtInput(text) : '');
+  const toggleCheck = (pk, item) => setYearMonth('checks', pk, item, !isChecked(pk, item));
+  const setNota = (pk, item, text) => setYearMonth('notas', pk, item, text.trim());
+  const setItemCfg = (item, patch) => update('settings', (s) => {
+    const cur = { ...(s.itens?.[item] || {}), ...patch };
+    Object.keys(cur).forEach((k) => { if (cur[k] === '' || cur[k] === false || cur[k] === null || cur[k] === undefined) delete cur[k]; });
+    const itens = { ...(s.itens || {}) };
+    if (Object.keys(cur).length) itens[item] = cur; else delete itens[item];
+    return { ...s, itens };
+  });
 
-  const snapshot = () => clone({ categorias, item_colors: itemColors, item_groups: itemGroups, valores, notas, checks, custom_categories: cfgs });
+  const snapshot = () => clone({ categorias, item_colors: itemColors, item_groups: itemGroups, valores, notas, checks, custom_categories: cfgs, settings });
   const restore = (snap) => updateMany(() => snap);
-
   const nameTaken = (name, except) => allItemNames.some((n) => n.toLowerCase() === name.toLowerCase() && n !== except);
 
-  const addNewItem = ({ tipo, nome, cor, valor, aplicar }) => {
+  const addNewItem = ({ tipo, nome, cor, valor, aplicar, pagamento }) => {
     updateMany((prev) => {
       const out = { categorias: { ...prev.categorias, [tipo]: [...(prev.categorias[tipo] || []), nome] } };
       if (cor) out.item_colors = { ...prev.item_colors, [tipo]: { ...(prev.item_colors[tipo] || {}), [nome]: cor } };
+      if (pagamento) out.settings = { ...prev.settings, itens: { ...prev.settings.itens, [nome]: { pagamento } } };
       const n = parseUserMoney(valor);
       if (n !== null && n !== 0) {
         const y = { ...(prev.valores[anoKey] || {}) };
-        const meses = aplicar === 'seguintes' ? MESES.slice(mesIdx) : aplicar === 'todos' ? MESES : [MESES[mesIdx]];
-        meses.forEach((m) => { y[m] = { ...(y[m] || {}), [nome]: fmtNum(n) }; });
+        const ps = aplicar === 'seguintes' ? periods.slice(pIdx) : aplicar === 'todos' ? periods : [periods[pIdx]];
+        ps.forEach((p) => { y[p.key] = { ...(y[p.key] || {}), [nome]: fmtNum(n) }; });
         out.valores = { ...prev.valores, [anoKey]: y };
       }
       return out;
@@ -108,37 +192,33 @@ export default function Planilha() {
     if (nameTaken(nome, oldName)) { toast('Já existe um item com esse nome (em alguma categoria).', { type: 'error' }); return false; }
     const moveKeys = (obj) => {
       const out = clone(obj);
-      Object.values(out).forEach((y) => Object.values(y || {}).forEach((m) => {
-        if (m && m[oldName] !== undefined) { m[nome] = m[oldName]; delete m[oldName]; }
-      }));
+      Object.values(out).forEach((y) => Object.values(y || {}).forEach((m) => { if (m && m[oldName] !== undefined) { m[nome] = m[oldName]; delete m[oldName]; } }));
       return out;
     };
-    const moveMap = (obj) => {
-      const out = clone(obj);
-      if (out[tipo]?.[oldName] !== undefined) { out[tipo][nome] = out[tipo][oldName]; delete out[tipo][oldName]; }
-      return out;
-    };
-    updateMany((prev) => ({
-      categorias: { ...prev.categorias, [tipo]: prev.categorias[tipo].map((i) => (i === oldName ? nome : i)) },
-      valores: moveKeys(prev.valores), notas: moveKeys(prev.notas), checks: moveKeys(prev.checks),
-      item_colors: moveMap(prev.item_colors), item_groups: moveMap(prev.item_groups),
-    }));
+    const moveMap = (obj) => { const out = clone(obj); if (out[tipo]?.[oldName] !== undefined) { out[tipo][nome] = out[tipo][oldName]; delete out[tipo][oldName]; } return out; };
+    updateMany((prev) => {
+      const s = clone(prev.settings);
+      if (s.itens?.[oldName]) { s.itens[nome] = s.itens[oldName]; delete s.itens[oldName]; }
+      s.cartoes = s.cartoes.map((c) => (c.item === oldName ? { ...c, item: nome } : c));
+      return {
+        categorias: { ...prev.categorias, [tipo]: prev.categorias[tipo].map((i) => (i === oldName ? nome : i)) },
+        valores: moveKeys(prev.valores), notas: moveKeys(prev.notas), checks: moveKeys(prev.checks),
+        item_colors: moveMap(prev.item_colors), item_groups: moveMap(prev.item_groups), settings: s,
+      };
+    });
     return true;
   };
 
   const removeItems = (tipo, items, silent) => {
     const snap = snapshot();
     updateMany((prev) => {
-      const strip = (obj) => {
-        const out = clone(obj);
-        Object.values(out).forEach((y) => Object.values(y || {}).forEach((m) => items.forEach((it) => { if (m) delete m[it]; })));
-        return out;
-      };
-      const ic = clone(prev.item_colors); const ig = clone(prev.item_groups);
-      items.forEach((it) => { if (ic[tipo]) delete ic[tipo][it]; if (ig[tipo]) delete ig[tipo][it]; });
+      const strip = (obj) => { const out = clone(obj); Object.values(out).forEach((y) => Object.values(y || {}).forEach((m) => items.forEach((it) => { if (m) delete m[it]; }))); return out; };
+      const ic = clone(prev.item_colors); const ig = clone(prev.item_groups); const s = clone(prev.settings);
+      items.forEach((it) => { if (ic[tipo]) delete ic[tipo][it]; if (ig[tipo]) delete ig[tipo][it]; delete s.itens[it]; });
+      s.cartoes = s.cartoes.filter((c) => !items.includes(c.item));
       return {
         categorias: { ...prev.categorias, [tipo]: prev.categorias[tipo].filter((i) => !items.includes(i)) },
-        valores: strip(prev.valores), notas: strip(prev.notas), checks: strip(prev.checks), item_colors: ic, item_groups: ig,
+        valores: strip(prev.valores), notas: strip(prev.notas), checks: strip(prev.checks), item_colors: ic, item_groups: ig, settings: s,
       };
     });
     if (!silent) toast(items.length === 1 ? `"${items[0]}" excluído.` : `${items.length} itens excluídos.`, { action: { label: 'Desfazer', onClick: () => restore(snap) } });
@@ -149,89 +229,88 @@ export default function Planilha() {
     if (cor) out[tipo][item] = cor; else delete out[tipo][item];
     return out;
   });
-
   const moveItem = (tipo, item, dir) => update('categorias', (prev) => {
-    const list = [...prev[tipo]];
-    const i = list.indexOf(item);
-    const j = i + dir;
+    const list = [...prev[tipo]]; const i = list.indexOf(item); const j = i + dir;
     if (i < 0 || j < 0 || j >= list.length) return prev;
     [list[i], list[j]] = [list[j], list[i]];
     return { ...prev, [tipo]: list };
   });
-
   const dropItem = (tipo, targetIdx) => {
-    const d = dragRef.current;
-    dragRef.current = null;
+    const d = dragRef.current; dragRef.current = null;
     if (!d || d.tipo !== tipo || d.index === targetIdx) return;
-    update('categorias', (prev) => {
-      const list = [...prev[tipo]];
-      const [m] = list.splice(d.index, 1);
-      list.splice(targetIdx, 0, m);
-      return { ...prev, [tipo]: list };
-    });
+    update('categorias', (prev) => { const list = [...prev[tipo]]; const [m] = list.splice(d.index, 1); list.splice(targetIdx, 0, m); return { ...prev, [tipo]: list }; });
   };
 
   const repeatForward = (item, fromIdx, override) => {
-    let v = override !== undefined ? override : raw(MESES[fromIdx], item);
-    if (override !== undefined) { const n = parseUserMoney(override); v = n === null ? '' : fmtNum(n); }
+    const v = override !== undefined ? fmtInput(override) : raw(periods[fromIdx].key, item);
     update('valores', (prev) => {
       const y = { ...(prev[anoKey] || {}) };
-      MESES.slice(fromIdx + 1).forEach((m) => { y[m] = { ...(y[m] || {}) }; if (v) y[m][item] = v; else delete y[m][item]; });
+      periods.slice(fromIdx + 1).forEach((p) => { y[p.key] = { ...(y[p.key] || {}) }; if (v) y[p.key][item] = v; else delete y[p.key][item]; });
       return { ...prev, [anoKey]: y };
     });
-    toast(`Valor repetido de ${MESES[fromIdx]} até Dez.`);
+    toast(`Valor repetido até ${periods[P - 1].short}.`);
+  };
+
+  // Parcelamento: divide o total em N meses a partir deste período (pode atravessar o ano)
+  const parcelar = (item, fromIdx, totalText, n) => {
+    const tot = parseUserMoney(totalText);
+    if (!tot || n < 2) return;
+    const parcela = Math.round((tot / n) * 100) / 100;
+    const step = quinz ? 2 : 1;
+    const snap = snapshot();
+    updateMany((prev) => {
+      const v = clone(prev.valores); const no = clone(prev.notas);
+      for (let k = 0; k < n; k++) {
+        const abs = fromIdx + k * step;
+        const ak = `ano_${ano + Math.floor(abs / P)}`;
+        const pk = periods[abs % P].key;
+        v[ak] = v[ak] || {}; v[ak][pk] = { ...(v[ak][pk] || {}), [item]: fmtNum(parcela) };
+        no[ak] = no[ak] || {}; no[ak][pk] = { ...(no[ak][pk] || {}), [item]: `Parcela ${k + 1}/${n}` };
+      }
+      return { valores: v, notas: no };
+    });
+    toast(`${n}x de ${fmtBRL(parcela)} lançadas.`, { action: { label: 'Desfazer', onClick: () => restore(snap) } });
   };
 
   const clearYear = (item) => {
     const snap = snapshot();
     ['valores', 'checks', 'notas'].forEach((f) => update(f, (prev) => {
-      const y = clone(prev[anoKey] || {});
-      Object.values(y).forEach((m) => { delete m[item]; });
-      return { ...prev, [anoKey]: y };
+      const y = clone(prev[anoKey] || {}); Object.values(y).forEach((m) => { delete m[item]; }); return { ...prev, [anoKey]: y };
     }));
     toast(`Valores de ${ano} limpos.`, { action: { label: 'Desfazer', onClick: () => restore(snap) } });
   };
 
-  const copyPrevMonth = () => {
-    const mes = MESES[mesIdx];
-    const prevYearKey = mesIdx === 0 ? `ano_${ano - 1}` : anoKey;
-    const prevMes = mesIdx === 0 ? 'Dez' : MESES[mesIdx - 1];
-    const src = valores[prevYearKey]?.[prevMes] || {};
-    const cur = valores[anoKey]?.[mes] || {};
-    const toCopy = allItemNames.filter((it) => src[it] && !cur[it]);
-    if (!toCopy.length) { toast(`Nada para copiar: ${prevMes} está vazio ou os itens de ${MESES[mesIdx]} já têm valor.`); return; }
+  const copyPrev = () => {
+    const cur = periods[pIdx];
+    const prevAk = pIdx === 0 ? `ano_${ano - 1}` : anoKey;
+    const prevP = pIdx === 0 ? periods[P - 1] : periods[pIdx - 1];
+    const src = valores[prevAk]?.[prevP.key] || {};
+    const dst = valores[anoKey]?.[cur.key] || {};
+    const toCopy = allItemNames.filter((it) => src[it] && !dst[it]);
+    if (!toCopy.length) { toast(`Nada para copiar: ${prevP.short} está vazio ou os itens já têm valor.`); return; }
     const snap = snapshot();
     update('valores', (prev) => {
-      const y = { ...(prev[anoKey] || {}) };
-      const m = { ...(y[mes] || {}) };
-      toCopy.forEach((it) => { m[it] = src[it]; });
-      y[mes] = m;
+      const y = { ...(prev[anoKey] || {}) }; const m = { ...(y[cur.key] || {}) };
+      toCopy.forEach((it) => { m[it] = src[it]; }); y[cur.key] = m;
       return { ...prev, [anoKey]: y };
     });
-    toast(`${toCopy.length} valor(es) copiados de ${prevMes}.`, { action: { label: 'Desfazer', onClick: () => restore(snap) } });
+    toast(`${toCopy.length} valor(es) copiados de ${prevP.short}.`, { action: { label: 'Desfazer', onClick: () => restore(snap) } });
   };
 
   const groupSelected = (tipo, items) => {
     if (items.length < 2) return toast('Selecione pelo menos 2 itens para agrupar.');
     const gid = 'grupo_' + Date.now();
     updateMany((prev) => {
-      const list = prev.categorias[tipo];
-      const first = list.findIndex((i) => items.includes(i));
-      const ordered = list.filter((i) => items.includes(i));
-      const rest = list.filter((i) => !items.includes(i));
+      const list = prev.categorias[tipo]; const first = list.findIndex((i) => items.includes(i));
+      const ordered = list.filter((i) => items.includes(i)); const rest = list.filter((i) => !items.includes(i));
       rest.splice(Math.min(first, rest.length), 0, ...ordered);
-      const ig = clone(prev.item_groups);
-      ig[tipo] = ig[tipo] || {};
-      items.forEach((it) => { ig[tipo][it] = gid; });
+      const ig = clone(prev.item_groups); ig[tipo] = ig[tipo] || {}; items.forEach((it) => { ig[tipo][it] = gid; });
       return { categorias: { ...prev.categorias, [tipo]: rest }, item_groups: ig };
     });
-    setSelection(null);
-    toast('Itens agrupados.');
+    setSelection(null); toast('Itens agrupados.');
   };
   const ungroupSelected = (tipo, items) => {
-    update('item_groups', (prev) => {
-      const ig = clone(prev); items.forEach((it) => { if (ig[tipo]) delete ig[tipo][it]; }); return ig;
-    });
+    update('item_groups', (prev) => { const ig = clone(prev); items.forEach((it) => { if (ig[tipo]) delete ig[tipo][it]; }); return ig; });
     setSelection(null);
   };
 
@@ -241,23 +320,15 @@ export default function Planilha() {
     if (!name) return 'Digite um nome.';
     const reserved = ['rendas', 'gastos', 'despesas', 'investimentos'];
     const exists = Object.keys(categorias).some((c) => c.toLowerCase() === name.toLowerCase() && c !== editName);
-    if (exists || reserved.includes(name.toLowerCase()) && name !== editName) return 'Essa categoria já existe.';
+    if (exists || (reserved.includes(name.toLowerCase()) && name !== editName)) return 'Essa categoria já existe.';
     if (!editName) {
-      updateMany((prev) => ({
-        custom_categories: { ...prev.custom_categories, [name]: { operacao: op, cor } },
-        categorias: { ...prev.categorias, [name]: [] },
-      }));
+      updateMany((prev) => ({ custom_categories: { ...prev.custom_categories, [name]: { operacao: op, cor } }, categorias: { ...prev.categorias, [name]: [] } }));
       toast(`Categoria "${name}" criada.`);
       return null;
     }
     updateMany((prev) => {
-      const rekey = (obj) => {
-        const out = {};
-        Object.keys(obj).forEach((k) => { out[k === editName ? name : k] = obj[k]; });
-        return out;
-      };
-      const cc = rekey(prev.custom_categories);
-      cc[name] = { operacao: op, cor };
+      const rekey = (obj) => { const out = {}; Object.keys(obj).forEach((k) => { out[k === editName ? name : k] = obj[k]; }); return out; };
+      const cc = rekey(prev.custom_categories); cc[name] = { operacao: op, cor };
       return { custom_categories: cc, categorias: rekey(prev.categorias), item_colors: rekey(prev.item_colors), item_groups: rekey(prev.item_groups) };
     });
     return null;
@@ -267,8 +338,7 @@ export default function Planilha() {
     const ok = await confirm({ title: `Excluir "${name}"?`, message: n ? `Os ${n} itens desta categoria e seus valores também serão removidos.` : 'A categoria está vazia.', danger: true, confirmLabel: 'Excluir' });
     if (!ok) return;
     const snap = snapshot();
-    const items = categorias[name] || [];
-    removeItems(name, items, true);
+    removeItems(name, categorias[name] || [], true);
     updateMany((prev) => {
       const cc = { ...prev.custom_categories }; delete cc[name];
       const cat = { ...prev.categorias }; delete cat[name];
@@ -278,93 +348,259 @@ export default function Planilha() {
     setTimeout(() => toast(`Categoria "${name}" excluída.`, { action: { label: 'Desfazer', onClick: () => restore(snap) } }), 50);
   };
 
+  // ---------- Personalização: troca mensal <-> quinzenal convertendo os valores ----------
+  const switchPeriodo = async (novo) => {
+    if (novo === settings.periodo) return;
+    const toQ = novo === 'quinzenal';
+    const ok = await confirm({
+      title: toQ ? 'Dividir em quinzenas?' : 'Voltar para mensal?',
+      message: toQ ? 'Os valores mensais que já existem vão para a 1ª quinzena de cada mês. Dá para desfazer em seguida.' : 'Os valores das duas quinzenas serão somados em um valor por mês. Um mês só fica marcado como pago se as duas quinzenas estavam marcadas.',
+      confirmLabel: toQ ? 'Dividir' : 'Juntar',
+    });
+    if (!ok) return;
+    const snap = snapshot();
+    updateMany((prev) => {
+      const v = clone(prev.valores); const c = clone(prev.checks); const n = clone(prev.notas);
+      Object.keys(v).concat(Object.keys(c), Object.keys(n)).filter((x, i, arr) => arr.indexOf(x) === i).forEach((ak) => {
+        MESES.forEach((m) => {
+          if (toQ) {
+            [v, c, n].forEach((obj) => { if (obj[ak]?.[m]) { obj[ak][`${m}.1`] = { ...obj[ak][m], ...(obj[ak][`${m}.1`] || {}) }; delete obj[ak][m]; } });
+          } else {
+            const items = new Set([...Object.keys(v[ak]?.[`${m}.1`] || {}), ...Object.keys(v[ak]?.[`${m}.2`] || {}), ...Object.keys(n[ak]?.[`${m}.1`] || {}), ...Object.keys(n[ak]?.[`${m}.2`] || {})]);
+            if (!items.size) return;
+            v[ak] = v[ak] || {}; c[ak] = c[ak] || {}; n[ak] = n[ak] || {};
+            const mv = { ...(v[ak][m] || {}) }; const mc = { ...(c[ak][m] || {}) }; const mn = { ...(n[ak][m] || {}) };
+            items.forEach((it) => {
+              const a = parseMoney(v[ak][`${m}.1`]?.[it]); const b = parseMoney(v[ak][`${m}.2`]?.[it]);
+              if (a || b) mv[it] = fmtNum(a + b);
+              const has1 = v[ak][`${m}.1`]?.[it] !== undefined; const has2 = v[ak][`${m}.2`]?.[it] !== undefined;
+              if ((!has1 || c[ak][`${m}.1`]?.[it]) && (!has2 || c[ak][`${m}.2`]?.[it]) && (has1 || has2)) mc[it] = true;
+              const notes = [n[ak][`${m}.1`]?.[it], n[ak][`${m}.2`]?.[it]].filter(Boolean);
+              if (notes.length) mn[it] = notes.join(' · ');
+            });
+            v[ak][m] = mv; c[ak][m] = mc; n[ak][m] = mn;
+            [v, c, n].forEach((obj) => { delete obj[ak][`${m}.1`]; delete obj[ak][`${m}.2`]; });
+          }
+        });
+      });
+      return { valores: v, checks: c, notas: n, settings: { ...prev.settings, periodo: novo } };
+    });
+    setPIdx(currentPeriodIndex({ periodo: novo }));
+    toast(toQ ? 'Planilha agora é quinzenal.' : 'Planilha agora é mensal.', { action: { label: 'Desfazer', onClick: () => { restore(snap); setPIdx(currentPeriodIndex(settings)); } } });
+  };
+
+  const saveCard = (card) => {
+    updateMany((prev) => {
+      const exists = prev.settings.cartoes.some((c) => c.id === card.id);
+      const cartoes = exists ? prev.settings.cartoes.map((c) => (c.id === card.id ? card : c)) : [...prev.settings.cartoes, card];
+      const out = { settings: { ...prev.settings, cartoes } };
+      const all = Object.values(prev.categorias).flat();
+      if (card.item && !all.includes(card.item)) {
+        out.categorias = { ...prev.categorias, Gastos: [card.item, ...(prev.categorias.Gastos || [])] };
+        out.item_colors = { ...prev.item_colors, Gastos: { ...(prev.item_colors.Gastos || {}), [card.item]: card.cor } };
+      }
+      return out;
+    });
+  };
+  const deleteCard = (id) => update('settings', (s) => ({
+    ...s, cartoes: s.cartoes.filter((c) => c.id !== id),
+    itens: Object.fromEntries(Object.entries(s.itens || {}).map(([k, v]) => [k, v.pagamento === `cartao:${id}` ? { ...v, pagamento: '' } : v])),
+  }));
+
   // ---------- Exportar CSV ----------
   const exportCSV = () => {
-    const rows = [['Categoria', 'Item', ...MESES, 'Total']];
-    sections.forEach((s) => {
-      (categorias[s.key] || []).forEach((it) => {
-        const vals = MESES.map((m) => val(m, it));
-        rows.push([s.label, it, ...vals.map((v) => v.toFixed(2).replace('.', ',')), vals.reduce((a, b) => a + b, 0).toFixed(2).replace('.', ',')]);
-      });
-    });
-    rows.push(['', 'SALDO', ...MESES.map((m) => saldo(m).toFixed(2).replace('.', ',')), MESES.reduce((a, m) => a + saldo(m), 0).toFixed(2).replace('.', ',')]);
+    const f = (n) => n.toFixed(2).replace('.', ',');
+    const rows = [['Categoria', 'Item', ...periods.map((p) => p.short), 'Total']];
+    sections.forEach((s) => (categorias[s.key] || []).forEach((it) => {
+      const vals = periods.map((p) => val(p.key, it));
+      rows.push([s.label, it, ...vals.map(f), f(vals.reduce((a, b) => a + b, 0))]);
+    }));
+    rows.push(['', 'SALDO', ...periods.map((_, i) => f(saldo(i))), '']);
     const csv = '﻿' + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    a.download = `planilha-${ano}.csv`;
-    a.click();
-    setMoreOpen(false);
+    a.download = `planilha-${ano}.csv`; a.click(); setMoreOpen(false);
   };
 
   const totalItems = allItemNames.length;
   const curYear = new Date().getFullYear();
-  const curMonth = new Date().getMonth();
+  const curP = currentPeriodIndex(settings);
 
   // ---------- Resumo ----------
-  const resumo = (meses) => {
-    const sum = (key, filtro) => meses.reduce((a, m) => a + total(m, categorias[key], filtro), 0);
+  const resumo = (idxs) => {
+    const sum = (key, filtro) => idxs.reduce((a, i) => a + total(periods[i].key, categorias[key], filtro), 0);
     return {
       rendas: sum('Rendas'), rendasOk: sum('Rendas', 'validados'),
       gastos: sum('Gastos'), gastosOk: sum('Gastos', 'validados'),
       invest: sum('Investimentos'), investOk: sum('Investimentos', 'validados'),
-      saldo: meses.reduce((a, m) => a + saldo(m), 0),
-      saldoOk: meses.reduce((a, m) => a + saldo(m, 'validados'), 0),
+      saldo: view === 'mes' ? saldo(pIdx) : idxs.reduce((a, i) => a + ownSaldoIn(anoKey, periods[i].key), 0) + carry[0],
+      saldoOk: view === 'mes' ? saldo(pIdx, 'validados') : idxs.reduce((a, i) => a + ownSaldoIn(anoKey, periods[i].key, 'validados'), 0) + carry[0],
     };
   };
-  const r = resumo(view === 'mes' ? [MESES[mesIdx]] : MESES);
+  const r = resumo(view === 'mes' ? [pIdx] : periods.map((_, i) => i));
 
-  const stepMonth = (d) => {
-    let m = mesIdx + d;
-    if (m < 0) { m = 11; setAno(ano - 1); } else if (m > 11) { m = 0; setAno(ano + 1); }
-    setMesIdx(m);
+  const stepPeriod = (d) => {
+    let i = pIdx + d;
+    if (i < 0) { i = P - 1; setAno(ano - 1); } else if (i >= P) { i = 0; setAno(ano + 1); }
+    setPIdx(i);
   };
-  const goToday = () => { setAno(curYear); setMesIdx(curMonth); };
+  const goToday = () => { setAno(curYear); setPIdx(curP); };
+  const cur = periods[pIdx];
+
+  const cellProps = (s, item, p, i) => ({
+    value: raw(p.key, item), checked: isChecked(p.key, item), note: nota(p.key, item), tint: itemColors[s.key]?.[item],
+    isNow: ano === curYear && i === curP, sec: s, onCard: !!cardOfItem(item), col: i, item, mes: p.short,
+    onChange: (t) => setRaw(p.key, item, t), onCommit: (t) => commitValor(p.key, item, t), onToggle: () => toggleCheck(p.key, item),
+    onMenu: () => setCellSheet({ tipo: s.key, item, pIdx: i }),
+  });
 
   return (
-    <div className={`page ${view === 'ano' ? 'page-fill' : ''}`}>
-      {/* Toolbar */}
+    <div className={`page ${view === 'ano' ? 'page-fill' : ''} ${focus ? 'focus-mode' : ''}`}>
+      {focus && (
+        <div className="focus-bar">
+          <Stepper label={ano} onPrev={() => setAno(ano - 1)} onNext={() => setAno(ano + 1)} onLabelClick={() => setAno(curYear)} />
+          <span className={`focus-saldo ${r.saldo < 0 ? 'neg' : 'pos'}`}>Saldo {ano}: <strong className="num">{fmtBRL(r.saldo)}</strong></span>
+          <div className="toolbar-end">
+            <button className="btn btn-ghost btn-sm hide-sm" onClick={() => setAddItem({ tipo: 'Gastos' })}><Plus size={15} /> Item</button>
+            <button className="btn btn-primary btn-sm" onClick={exitFocus}><Minimize2 size={15} /> Sair da tela cheia</button>
+          </div>
+        </div>
+      )}
       <div className="toolbar">
-        <Segmented value={view} onChange={setView} options={[{ value: 'mes', label: 'Mês' }, { value: 'ano', label: 'Ano' }]} />
+        <Segmented value={view} onChange={setView} options={[{ value: 'mes', label: quinz ? 'Quinzena' : 'Mês' }, { value: 'ano', label: 'Ano' }]} />
         {view === 'mes'
-          ? <Stepper wide label={`${isDesktop ? MESES_LONGOS[mesIdx] : MESES[mesIdx]} ${ano}`} onPrev={() => stepMonth(-1)} onNext={() => stepMonth(1)} onLabelClick={goToday} />
+          ? <Stepper wide label={isDesktop ? `${cur.long} ${ano}` : `${cur.short} ${ano}`} onPrev={() => stepPeriod(-1)} onNext={() => stepPeriod(1)} onLabelClick={goToday} />
           : <Stepper label={ano} onPrev={() => setAno(ano - 1)} onNext={() => setAno(ano + 1)} onLabelClick={() => setAno(curYear)} />}
         <div className="toolbar-end">
-          <button className="btn btn-ghost hide-sm" onClick={() => setCatSheet({})}><FolderPlus size={16} /> Categoria</button>
+          <button className="btn btn-ghost" onClick={enterFocus} title="Mostrar só a tabela, ocupando a tela inteira"><Maximize2 size={16} /><span className="hide-sm">Tela cheia</span></button>
+          <button className="btn btn-ghost hide-sm" onClick={() => setConfigOpen(true)}><SlidersHorizontal size={16} /> Personalizar</button>
           <button className="btn btn-primary hide-sm" onClick={() => setAddItem({ tipo: 'Gastos' })}><Plus size={16} /> Item</button>
           <button className="icon-btn icon-btn-outline" onClick={() => setMoreOpen(true)} aria-label="Mais opções"><MoreHorizontal size={18} /></button>
         </div>
       </div>
 
-      {/* Resumo */}
       <div className="kpis">
         <Kpi label="Rendas" value={r.rendas} done={r.rendasOk} doneLabel="recebido" color="var(--inc)" icon={<TrendingUp size={15} />} />
         <Kpi label="Despesas" value={r.gastos} done={r.gastosOk} doneLabel="pago" color="var(--exp)" icon={<TrendingDown size={15} />} />
         <Kpi label="Investimentos" value={r.invest} done={r.investOk} doneLabel="investido" color="var(--inv)" icon={<PiggyBank size={15} />} />
         <div className={`kpi kpi-saldo ${r.saldo < 0 ? 'neg' : ''}`}>
-          <span className="kpi-label">Saldo {view === 'mes' ? 'do mês' : `de ${ano}`}</span>
+          <span className="kpi-label">Saldo {view === 'mes' ? (quinz ? 'da quinzena' : 'do mês') : `de ${ano}`}</span>
           <strong className="kpi-value">{fmtBRL(r.saldo)}</strong>
           <span className="kpi-sub">Confirmado: {fmtBRL(r.saldoOk)}</span>
         </div>
       </div>
 
+      {view === 'mes' && settings.cartoes.length > 0 && (
+        <div className="card-strip">
+          {settings.cartoes.map((c) => {
+            const info = cardInfo(c);
+            const pct = c.limite ? Math.min(100, Math.round((info.usado / c.limite) * 100)) : 0;
+            const compras = comprasNoCartao(c, cur.key);
+            return (
+              <div key={c.id} className="credit-card" style={{ '--cc': c.cor || '#8B5CF6' }}>
+                <div className="cc-top"><CreditCard size={16} /><strong>{c.nome}</strong>{(c.fechamento || c.vencimento) && <small>fecha {c.fechamento || '—'} · vence {c.vencimento || '—'}</small>}</div>
+                <div className="cc-row"><span>Fatura {cur.short}</span><strong className="num">{fmtBRL(Math.abs(val(cur.key, c.item)))}</strong></div>
+                {compras > 0 && <div className="cc-row small"><span>Contas lançadas no cartão</span><span className="num">{fmtBRL(compras)}</span></div>}
+                {c.limite > 0 && <>
+                  <div className="kpi-bar cc-bar"><span style={{ width: `${pct}%` }} /></div>
+                  <div className="cc-row small"><span>Livre {fmtBRL(info.livre)}</span><span>de {fmtBRL(c.limite)}</span></div>
+                </>}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {totalItems === 0 ? (
         <Empty icon="🧾" title="Sua planilha está vazia" text="Comece adicionando suas rendas e contas fixas — salário, aluguel, internet… Depois é só marcar o que já foi pago."
           action={<button className="btn btn-primary" onClick={() => setAddItem({ tipo: 'Rendas' })}><Plus size={16} /> Adicionar primeiro item</button>} />
       ) : view === 'mes' ? (
-        <MonthView {...{ sections, categorias, itemColors, mesIdx, raw, val, isChecked, nota, total, saldo, setRaw, commitValor, toggleCheck, setCellSheet, setSectionSheet, collapsed, setCollapsed, saldoAcumulado, ano, selection, setSelection }} />
+        <div className="month-view">
+          {sections.map((s) => {
+            const items = categorias[s.key] || [];
+            if (!items.length && s.custom) return null;
+            const t = total(cur.key, items);
+            const falta = total(cur.key, items, 'pendentes');
+            const doneCount = items.filter((it) => isChecked(cur.key, it)).length;
+            const isCol = collapsed[s.key];
+            return (
+              <section key={s.key} className="mcard" style={{ '--sec': s.color }}>
+                <header className="mcard-head">
+                  <button className="mcard-title" onClick={() => setCollapsed((c) => ({ ...c, [s.key]: !c[s.key] }))} aria-expanded={!isCol}>
+                    <span className="mcard-ico"><s.Icon size={16} /></span>
+                    <span className="mcard-name">{s.label}<small>{doneCount}/{items.length} {s.feito}{doneCount === 1 ? '' : 's'}</small></span>
+                  </button>
+                  <strong className="num">{fmtBRL(t + (s.key === 'Rendas' && settings.remanescente ? carry[pIdx] : 0))}</strong>
+                  <button className="icon-btn sm" onClick={() => setSectionSheet(s.key)} aria-label={`Opções de ${s.label}`}><MoreHorizontal size={16} /></button>
+                </header>
+                {!isCol && (
+                  <ul className="mlist">
+                    {s.key === 'Rendas' && settings.remanescente && (
+                      <li className="mrow carry-row"><span className="mcheck on"><Undo2 size={13} /></span><span className="mname"><span>Saldo anterior</span><small>Confirmado dos períodos anteriores</small></span><strong className="num minput-static">{fmtBRL(carry[pIdx])}</strong></li>
+                    )}
+                    {items.map((it) => {
+                      const c = isChecked(cur.key, it);
+                      const n = nota(cur.key, it);
+                      const card = cardOfItem(it);
+                      const invoiceOf = cardByInvoice(it);
+                      const mi = metaInfo(it);
+                      return (
+                        <li key={it} className={`mrow ${c ? 'done' : ''} ${card ? 'on-card' : ''}`} style={{ '--ic': itemColors[s.key]?.[it] || s.color }}>
+                          <button className={`mcheck ${c ? 'on' : ''}`} onClick={() => toggleCheck(cur.key, it)} aria-label={c ? `Desmarcar ${it}` : `Marcar ${it} como ${s.feito}`}>{c && <Check size={14} strokeWidth={3.5} />}</button>
+                          <button className="mname" onClick={() => setCellSheet({ tipo: s.key, item: it, pIdx })}>
+                            <span>{it}</span>
+                            {(n || card || invoiceOf || settings.itens?.[it]?.reserva) && (
+                              <small>
+                                {invoiceOf && <span className="tag"><CreditCard size={11} /> fatura</span>}
+                                {card && <span className="tag"><CreditCard size={11} /> {card.nome}</span>}
+                                {settings.itens?.[it]?.reserva && <span className="tag"><Reserve size={11} /> reserva</span>}
+                                {n && <><StickyNote size={11} /> {n}</>}
+                              </small>
+                            )}
+                            {mi && <span className="meta-line"><span className="meta-bar"><span style={{ width: `${mi.pct}%` }} /></span>{mi.pct}% de {fmtBRL(mi.meta)}</span>}
+                          </button>
+                          <input className="minput num" inputMode="decimal" placeholder="0,00" value={raw(cur.key, it)}
+                            onChange={(e) => setRaw(cur.key, it, e.target.value)} onFocus={(e) => e.target.select()} onBlur={(e) => commitValor(cur.key, it, e.target.value)}
+                            onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }} aria-label={`Valor de ${it}`} title={card ? `Já incluso na fatura do ${card.nome} — não entra no saldo` : undefined} />
+                        </li>
+                      );
+                    })}
+                    {items.length === 0 && <li className="mrow-empty">Nenhum item em {s.label.toLowerCase()}.</li>}
+                  </ul>
+                )}
+                {items.length > 0 && falta > 0 && <footer className="mcard-foot"><span>{s.falta}</span><strong className="num">{fmtBRL(falta)}</strong></footer>}
+              </section>
+            );
+          })}
+          <div className={`saldo-card ${saldo(pIdx) < 0 ? 'neg' : ''}`}>
+            <div><span>Saldo {quinz ? 'da quinzena' : `de ${cur.long}`}</span><strong className="num">{fmtBRL(saldo(pIdx))}</strong></div>
+            <div><span>Confirmado</span><strong className="num">{fmtBRL(saldo(pIdx, 'validados'))}</strong></div>
+            {reservaPara(pIdx) > 0
+              ? <div><span>Reservar p/ {(pIdx + 1 < P ? periods[pIdx + 1] : periods[0]).short}</span><strong className="num">{fmtBRL(reservaPara(pIdx))}</strong></div>
+              : <div><span>Acumulado {ano}</span><strong className="num">{fmtBRL(saldoAcumulado(pIdx))}</strong></div>}
+          </div>
+          <p className="table-hint">Toque no círculo para marcar como pago · toque no nome para anotação, parcelar e opções</p>
+        </div>
       ) : (
         <div className="sheet-table-wrap">
-          <table className="ptable">
+          <table className={`ptable ${quinz ? 'quinz' : ''}`}>
             <colgroup>
               <col className="c-item" />
-              {MESES.map((m) => <col key={m} className="c-mes" />)}
+              {periods.map((p) => <col key={p.key} className="c-mes" />)}
               <col className="c-total" />
             </colgroup>
             <thead>
-              <tr>
-                <th className="sticky-col">Item</th>
-                {MESES.map((m, i) => <th key={m} className={ano === curYear && i === curMonth ? 'is-now' : ''}>{m}</th>)}
-                <th className="col-total">Total</th>
+              {quinz && (
+                <tr className="head-months">
+                  <th className="sticky-col" rowSpan={2}>Item</th>
+                  {MESES.map((m, i) => <th key={m} colSpan={2} className={ano === curYear && Math.floor(curP / 2) === i ? 'is-now' : ''}>{m}</th>)}
+                  <th className="col-total" rowSpan={2}>Total</th>
+                </tr>
+              )}
+              <tr className={quinz ? 'head-sub' : ''}>
+                {!quinz && <th className="sticky-col">Item</th>}
+                {periods.map((p, i) => <th key={p.key} className={ano === curYear && i === curP ? 'is-now' : ''}>{quinz ? `${p.q}ª` : p.short}</th>)}
+                {!quinz && <th className="col-total">Total</th>}
               </tr>
             </thead>
             <tbody>
@@ -377,16 +613,20 @@ export default function Planilha() {
                       <td className="sticky-col">
                         <div className="sec-head">
                           <button className="sec-toggle" onClick={() => setCollapsed((c) => ({ ...c, [s.key]: !c[s.key] }))} aria-expanded={!isCol}>
-                            {isCol ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
-                            <s.Icon size={16} />
-                            <span>{s.label}</span>
-                            <span className="count">{items.length}</span>
+                            {isCol ? <ChevronRight size={16} /> : <ChevronDown size={16} />}<s.Icon size={16} /><span>{s.label}</span><span className="count">{items.length}</span>
                           </button>
                           <button className="icon-btn sm" onClick={() => setSectionSheet(s.key)} aria-label={`Opções de ${s.label}`}><MoreHorizontal size={16} /></button>
                         </div>
                       </td>
-                      <td colSpan={13} className="sec-fill" />
+                      <td colSpan={P + 1} className="sec-fill" />
                     </tr>
+                    {!isCol && s.key === 'Rendas' && settings.remanescente && (
+                      <tr className="item-row carry">
+                        <td className="sticky-col"><div className="item-cell"><Undo2 size={14} className="muted" /><span className="item-name static">Saldo anterior</span></div></td>
+                        {periods.map((p, i) => <td key={p.key} className={`num ${carry[i] < 0 ? 'neg' : ''}`}>{fmtBRL(carry[i])}</td>)}
+                        <td className="col-total" />
+                      </tr>
+                    )}
                     {!isCol && items.map((item, idx) => {
                       const color = itemColors[s.key]?.[item];
                       const gid = itemGroups[s.key]?.[item];
@@ -394,48 +634,45 @@ export default function Planilha() {
                       const nextG = idx < items.length - 1 ? itemGroups[s.key]?.[items[idx + 1]] : undefined;
                       const selecting = selection?.tipo === s.key;
                       const selected = selecting && selection.items.includes(item);
+                      const card = cardOfItem(item);
+                      const invoiceOf = cardByInvoice(item);
+                      const mi = metaInfo(item);
+                      const toggleSel = () => setSelection((sel) => ({ ...sel, items: selected ? sel.items.filter((i) => i !== item) : [...sel.items, item] }));
                       return (
-                        <tr key={item} className={`item-row ${gid ? 'grouped' : ''} ${gid && gid !== prevG ? 'g-start' : ''} ${gid && gid !== nextG ? 'g-end' : ''} ${selected ? 'selected' : ''}`}
+                        <tr key={item} className={`item-row ${gid ? 'grouped' : ''} ${gid && gid !== prevG ? 'g-start' : ''} ${gid && gid !== nextG ? 'g-end' : ''} ${selected ? 'selected' : ''} ${card ? 'on-card' : ''}`}
                           onDragOver={(e) => e.preventDefault()} onDrop={() => dropItem(s.key, idx)}>
                           <td className="sticky-col">
                             <div className="item-cell" style={{ '--ic': color || s.color }}>
-                              {isDesktop && !selecting && (
-                                <span className="grip" draggable onDragStart={() => { dragRef.current = { tipo: s.key, index: idx }; }} title="Arraste para reordenar"><GripVertical size={14} /></span>
-                              )}
-                              {selecting ? (
-                                <input type="checkbox" className="cbx" checked={selected} onChange={() => setSelection((sel) => ({ ...sel, items: selected ? sel.items.filter((i) => i !== item) : [...sel.items, item] }))} aria-label={`Selecionar ${item}`} />
-                              ) : <span className="dot" />}
-                              <button className="item-name" onClick={() => (selecting
-                                ? setSelection((sel) => ({ ...sel, items: selected ? sel.items.filter((i) => i !== item) : [...sel.items, item] }))
-                                : setItemSheet({ tipo: s.key, item }))} title={item}>{item}</button>
+                              {isDesktop && !selecting && <span className="grip" draggable onDragStart={() => { dragRef.current = { tipo: s.key, index: idx }; }} title="Arraste para reordenar"><GripVertical size={14} /></span>}
+                              {selecting ? <input type="checkbox" className="cbx" checked={selected} onChange={toggleSel} aria-label={`Selecionar ${item}`} /> : <span className="dot" />}
+                              <button className="item-name" onClick={() => (selecting ? toggleSel() : setItemSheet({ tipo: s.key, item }))} title={card ? `${item} — pago no ${card.nome} (não entra no saldo)` : item}>
+                                {item}
+                              </button>
+                              {(card || invoiceOf) && <CreditCard size={13} className="muted" aria-label={card ? `No cartão ${card.nome}` : 'Fatura do cartão'} />}
+                              {mi && <span className="meta-chip" title={`${fmtBRL(mi.acc)} de ${fmtBRL(mi.meta)}`}>{mi.pct}%</span>}
                             </div>
                           </td>
-                          {MESES.map((m, ci) => (
-                            <Cell key={m} col={ci} item={item} mes={m} value={raw(m, item)} checked={isChecked(m, item)} note={nota(m, item)} tint={color}
-                              isNow={ano === curYear && ci === curMonth} sec={s}
-                              onChange={(t) => setRaw(m, item, t)} onCommit={(t) => commitValor(m, item, t)} onToggle={() => toggleCheck(m, item)}
-                              onMenu={() => setCellSheet({ tipo: s.key, item, mes: m })} />
-                          ))}
-                          <td className="col-total num">{fmtBRL(MESES.reduce((a, m) => a + val(m, item), 0))}</td>
+                          {periods.map((p, i) => <Cell key={p.key} {...cellProps(s, item, p, i)} />)}
+                          <td className="col-total num">{fmtBRL(periods.reduce((a, p) => a + val(p.key, item), 0))}</td>
                         </tr>
                       );
                     })}
                     {!isCol && items.length === 0 && (
-                      <tr className="item-row empty-row"><td className="sticky-col"><button className="link-add" onClick={() => setAddItem({ tipo: s.key })}><Plus size={14} /> Adicionar item</button></td><td colSpan={13} /></tr>
+                      <tr className="item-row empty-row"><td className="sticky-col"><button className="link-add" onClick={() => setAddItem({ tipo: s.key })}><Plus size={14} /> Adicionar item</button></td><td colSpan={P + 1} /></tr>
                     )}
                     {showFalta[s.key] && (
                       <tr className="falta-row" style={{ '--sec': s.color }}>
                         <td className="sticky-col">{s.falta}</td>
-                        {MESES.map((m) => <td key={m} className="num">{fmtBRL(total(m, items, 'pendentes'))}</td>)}
-                        <td className="col-total num">{fmtBRL(MESES.reduce((a, m) => a + total(m, items, 'pendentes'), 0))}</td>
+                        {periods.map((p) => <td key={p.key} className="num">{fmtBRL(total(p.key, items, 'pendentes'))}</td>)}
+                        <td className="col-total num">{fmtBRL(periods.reduce((a, p) => a + total(p.key, items, 'pendentes'), 0))}</td>
                       </tr>
                     )}
                     <tr className="total-row" style={{ '--sec': s.color }} onClick={() => setShowFalta((f) => ({ ...f, [s.key]: !f[s.key] }))} title={`Mostrar/ocultar "${s.falta}"`}>
                       <td className="sticky-col"><span className="total-label">Total {s.label} <ChevronDown size={14} className={showFalta[s.key] ? 'rot' : ''} /></span></td>
-                      {MESES.map((m) => <td key={m} className="num">{fmtBRL(total(m, items))}</td>)}
-                      <td className="col-total num">{fmtBRL(MESES.reduce((a, m) => a + total(m, items), 0))}</td>
+                      {periods.map((p) => <td key={p.key} className="num">{fmtBRL(total(p.key, items))}</td>)}
+                      <td className="col-total num">{fmtBRL(periods.reduce((a, p) => a + total(p.key, items), 0))}</td>
                     </tr>
-                    <tr className="gap-row"><td className="sticky-col" /><td colSpan={13} /></tr>
+                    <tr className="gap-row"><td className="sticky-col" /><td colSpan={P + 1} /></tr>
                   </Fragment>
                 );
               })}
@@ -445,33 +682,31 @@ export default function Planilha() {
                 <>
                   <tr className="saldo-row saldo-sub" style={{ '--b': '88px' }}>
                     <td className="sticky-col">Saldo confirmado</td>
-                    {MESES.map((m) => <SaldoTd key={m} v={saldo(m, 'validados')} />)}
-                    <SaldoTd v={MESES.reduce((a, m) => a + saldo(m, 'validados'), 0)} total />
+                    {periods.map((p, i) => <SaldoTd key={p.key} v={saldo(i, 'validados')} />)}
+                    <td className="col-total" />
                   </tr>
                   <tr className="saldo-row saldo-sub" style={{ '--b': '44px' }}>
-                    <td className="sticky-col">Saldo acumulado</td>
-                    {MESES.map((m, i) => <SaldoTd key={m} v={saldoAcumulado(i)} />)}
+                    <td className="sticky-col">{allItemNames.some((it) => settings.itens?.[it]?.reserva) ? 'Reservar p/ próximo' : 'Saldo acumulado'}</td>
+                    {periods.map((p, i) => (allItemNames.some((it) => settings.itens?.[it]?.reserva) ? <td key={p.key} className="num">{fmtBRL(reservaPara(i))}</td> : <SaldoTd key={p.key} v={saldoAcumulado(i)} />))}
                     <td className="col-total" />
                   </tr>
                 </>
               )}
               <tr className="saldo-row" style={{ '--b': '0px' }} onClick={() => setShowSaldoExtra((x) => !x)} title="Mostrar saldo confirmado e acumulado">
-                <td className="sticky-col"><span className="total-label">Saldo do mês <ChevronDown size={14} className={showSaldoExtra ? '' : 'rot'} /></span></td>
-                {MESES.map((m) => <SaldoTd key={m} v={saldo(m)} />)}
-                <SaldoTd v={MESES.reduce((a, m) => a + saldo(m), 0)} total />
+                <td className="sticky-col"><span className="total-label">Saldo {quinz ? 'quinzena' : 'do mês'} <ChevronDown size={14} className={showSaldoExtra ? '' : 'rot'} /></span></td>
+                {periods.map((p, i) => <SaldoTd key={p.key} v={saldo(i)} />)}
+                <SaldoTd v={periods.reduce((a, p) => a + ownSaldoIn(anoKey, p.key), 0)} total />
               </tr>
             </tfoot>
           </table>
         </div>
       )}
       {view === 'ano' && totalItems > 0 && isDesktop && (
-        <p className="table-hint">Enter/↓ desce · ↑ sobe · clique direito na célula para anotação · clique no nome para editar o item · clique nos totais para ver o que falta</p>
+        <p className="table-hint">Enter/↓ desce · ↑ sobe · clique direito na célula para anotação e parcelamento · clique no nome para editar o item · clique nos totais para ver o que falta</p>
       )}
 
-      {/* FAB no celular */}
       {view === 'mes' && <button className="fab show-sm" onClick={() => setAddItem({ tipo: 'Gastos' })} aria-label="Adicionar item"><Plus size={26} /></button>}
 
-      {/* Barra de seleção */}
       {selection && (
         <div className="select-bar">
           <span><strong>{selection.items.length}</strong> selecionado(s) em {sectionOf(selection.tipo)?.label}</span>
@@ -479,24 +714,25 @@ export default function Planilha() {
             <button className="btn btn-sm btn-ghost" onClick={() => groupSelected(selection.tipo, selection.items)} disabled={selection.items.length < 2}><Layers size={15} /> Agrupar</button>
             <button className="btn btn-sm btn-ghost" onClick={() => ungroupSelected(selection.tipo, selection.items)} disabled={!selection.items.length}><Ungroup size={15} /> Desagrupar</button>
             <button className="btn btn-sm btn-danger-soft" disabled={!selection.items.length} onClick={async () => {
-              if (await confirm({ title: `Excluir ${selection.items.length} item(ns)?`, message: 'Os valores desses itens em todos os anos também serão removidos.', danger: true, confirmLabel: 'Excluir' })) {
-                removeItems(selection.tipo, selection.items); setSelection(null);
-              }
+              if (await confirm({ title: `Excluir ${selection.items.length} item(ns)?`, message: 'Os valores desses itens em todos os anos também serão removidos.', danger: true, confirmLabel: 'Excluir' })) { removeItems(selection.tipo, selection.items); setSelection(null); }
             }}><Trash2 size={15} /> Excluir</button>
             <button className="icon-btn" onClick={() => setSelection(null)} aria-label="Cancelar seleção"><X size={18} /></button>
           </div>
         </div>
       )}
 
-      {/* Menus e formulários */}
       <Sheet open={moreOpen} onClose={() => setMoreOpen(false)} title="Planilha" subtitle={`Ano ${ano}`} size="sm">
         <ActionList actions={[
           { icon: <Plus size={18} />, label: 'Novo item', onClick: () => { setMoreOpen(false); setAddItem({ tipo: 'Gastos' }); } },
-          { icon: <FolderPlus size={18} />, label: 'Nova categoria', hint: 'Ex: Viagem, Cartão, Pets', onClick: () => { setMoreOpen(false); setCatSheet({}); } },
-          { icon: <Copy size={18} />, label: `Copiar valores para ${MESES_LONGOS[mesIdx]}`, hint: `Preenche só o que está vazio, usando ${mesIdx === 0 ? 'Dez do ano anterior' : MESES[mesIdx - 1]}`, onClick: () => { setMoreOpen(false); copyPrevMonth(); } },
+          { icon: <FolderPlus size={18} />, label: 'Nova categoria', hint: 'Ex: Viagem, Pets, Carro', onClick: () => { setMoreOpen(false); setCatSheet({}); } },
+          { icon: <SlidersHorizontal size={18} />, label: 'Personalizar planilha', hint: 'Quinzenas, saldo anterior, cartões', onClick: () => { setMoreOpen(false); setConfigOpen(true); } },
+          { icon: <Copy size={18} />, label: `Copiar valores para ${cur.long}`, hint: `Preenche só o que está vazio, usando ${pIdx === 0 ? 'o fim do ano anterior' : periods[pIdx - 1].short}`, onClick: () => { setMoreOpen(false); copyPrev(); } },
           { icon: <Download size={18} />, label: 'Exportar CSV', hint: 'Abre no Excel / Google Sheets', onClick: exportCSV },
         ]} />
       </Sheet>
+
+      {configOpen && <ConfigSheet settings={settings} onClose={() => setConfigOpen(false)} onPeriodo={switchPeriodo}
+        onRemanescente={(v) => update('settings', (s) => ({ ...s, remanescente: v }))} onSaveCard={saveCard} onDeleteCard={deleteCard} />}
 
       {sectionSheet && (() => {
         const s = sectionOf(sectionSheet);
@@ -513,45 +749,45 @@ export default function Planilha() {
         );
       })()}
 
-      {addItem && (
-        <AddItemSheet initialTipo={addItem.tipo} sections={sections} mesLabel={MESES_LONGOS[mesIdx]} nameTaken={nameTaken}
-          onClose={() => setAddItem(null)} onSave={(v) => { addNewItem(v); setAddItem(null); }} />
-      )}
+      {addItem && <AddItemSheet initialTipo={addItem.tipo} sections={sections} periodLabel={cur.short} nameTaken={nameTaken} cartoes={settings.cartoes}
+        onClose={() => setAddItem(null)} onSave={(v) => { addNewItem(v); setAddItem(null); }} />}
 
-      {catSheet && (
-        <CategorySheet edit={catSheet.edit} cfg={catSheet.edit ? cfgs[catSheet.edit] : null} onClose={() => setCatSheet(null)}
-          onSave={(v) => saveCategory(v, catSheet.edit)} onDelete={() => deleteCategory(catSheet.edit)} />
-      )}
+      {catSheet && <CategorySheet edit={catSheet.edit} cfg={catSheet.edit ? cfgs[catSheet.edit] : null} onClose={() => setCatSheet(null)}
+        onSave={(v) => saveCategory(v, catSheet.edit)} onDelete={() => deleteCategory(catSheet.edit)} />}
 
       {itemSheet && (
         <ItemSheet key={itemSheet.item} {...itemSheet} sections={sections} color={itemColors[itemSheet.tipo]?.[itemSheet.item]} list={categorias[itemSheet.tipo] || []}
-          mesIdx={mesIdx} ano={ano}
+          period={cur} pIdx={pIdx} ano={ano} lastLabel={periods[P - 1].short} cfg={settings.itens?.[itemSheet.item] || {}} cartoes={settings.cartoes.filter((c) => c.item !== itemSheet.item)}
+          isInvoice={!!cardByInvoice(itemSheet.item)}
           onClose={() => setItemSheet(null)}
           onRename={(n) => { if (renameItem(itemSheet.tipo, itemSheet.item, n)) setItemSheet((x) => ({ ...x, item: n.trim() || x.item })); }}
           onColor={(c) => setItemColor(itemSheet.tipo, itemSheet.item, c)}
+          onCfg={(patch) => setItemCfg(itemSheet.item, patch)}
           onMove={(d) => moveItem(itemSheet.tipo, itemSheet.item, d)}
-          onRepeat={(i) => { repeatForward(itemSheet.item, i); setItemSheet(null); }}
+          onRepeat={() => { repeatForward(itemSheet.item, pIdx); setItemSheet(null); }}
           onClear={() => { clearYear(itemSheet.item); setItemSheet(null); }}
           onDelete={async () => {
-            if (await confirm({ title: `Excluir "${itemSheet.item}"?`, message: 'Os valores e anotações deste item serão removidos de todos os anos.', danger: true, confirmLabel: 'Excluir' })) {
-              removeItems(itemSheet.tipo, [itemSheet.item]); setItemSheet(null);
-            }
+            if (await confirm({ title: `Excluir "${itemSheet.item}"?`, message: 'Os valores e anotações deste item serão removidos de todos os anos.', danger: true, confirmLabel: 'Excluir' })) { removeItems(itemSheet.tipo, [itemSheet.item]); setItemSheet(null); }
           }} />
       )}
 
-      {cellSheet && (
-        <CellSheet key={`${cellSheet.item}-${cellSheet.mes}`} {...cellSheet} ano={ano} sec={sectionOf(cellSheet.tipo)}
-          value={raw(cellSheet.mes, cellSheet.item)} checked={isChecked(cellSheet.mes, cellSheet.item)} note={nota(cellSheet.mes, cellSheet.item)}
-          onClose={() => setCellSheet(null)}
-          onSave={({ value, checked, note }) => {
-            commitValor(cellSheet.mes, cellSheet.item, value);
-            setYearMonth('checks', cellSheet.mes, cellSheet.item, checked);
-            setNota(cellSheet.mes, cellSheet.item, note);
-            setCellSheet(null);
-          }}
-          onRepeat={(v) => { repeatForward(cellSheet.item, MESES.indexOf(cellSheet.mes), v); }}
-          onItemOptions={() => { setItemSheet({ tipo: cellSheet.tipo, item: cellSheet.item }); setCellSheet(null); }} />
-      )}
+      {cellSheet && (() => {
+        const p = periods[cellSheet.pIdx];
+        return (
+          <CellSheet key={`${cellSheet.item}-${p.key}`} {...cellSheet} period={p} ano={ano} sec={sectionOf(cellSheet.tipo)} isLast={cellSheet.pIdx === P - 1} lastLabel={periods[P - 1].short}
+            value={raw(p.key, cellSheet.item)} checked={isChecked(p.key, cellSheet.item)} note={nota(p.key, cellSheet.item)} card={cardOfItem(cellSheet.item)} quinz={quinz}
+            onClose={() => setCellSheet(null)}
+            onSave={({ value, checked, note }) => {
+              commitValor(p.key, cellSheet.item, value);
+              setYearMonth('checks', p.key, cellSheet.item, checked);
+              setNota(p.key, cellSheet.item, note);
+              setCellSheet(null);
+            }}
+            onRepeat={(v) => repeatForward(cellSheet.item, cellSheet.pIdx, v)}
+            onParcelar={(v, n) => { parcelar(cellSheet.item, cellSheet.pIdx, v, n); setCellSheet(null); }}
+            onItemOptions={() => { setItemSheet({ tipo: cellSheet.tipo, item: cellSheet.item }); setCellSheet(null); }} />
+        );
+      })()}
     </div>
   );
 }
@@ -574,109 +810,47 @@ function SaldoTd({ v, total }) {
 }
 
 function moveFocus(e, dir) {
-  const td = e.target.closest('td');
   const col = e.target.dataset.col;
   const table = e.target.closest('table');
   const inputs = Array.from(table.querySelectorAll(`input.cell-input[data-col="${col}"]`));
-  const i = inputs.indexOf(e.target);
-  const next = inputs[i + dir];
-  if (next) { next.focus(); next.select(); } else if (td) e.target.blur();
+  const next = inputs[inputs.indexOf(e.target) + dir];
+  if (next) { next.focus(); next.select(); } else e.target.blur();
 }
 
-function Cell({ value, checked, note, tint, isNow, sec, col, onChange, onCommit, onToggle, onMenu, item, mes }) {
+function Cell({ value, checked, note, tint, isNow, sec, col, onCard, onChange, onCommit, onToggle, onMenu, item, mes }) {
   const lp = useLongPress(onMenu);
   return (
     <td className={`cell ${checked ? 'is-checked' : ''} ${note ? 'has-note' : ''} ${isNow ? 'is-now' : ''}`} style={tint ? { '--tint': tint } : undefined} {...lp}>
-      <button className="cell-check" onClick={onToggle} aria-label={checked ? `Desmarcar ${item} em ${mes}` : `Marcar ${item} em ${mes} como ${sec.feito}`} title={checked ? `Desmarcar` : `Marcar como ${sec.feito}`}>
+      <button className="cell-check" onClick={onToggle} aria-label={checked ? `Desmarcar ${item} em ${mes}` : `Marcar ${item} em ${mes} como ${sec.feito}`} title={checked ? 'Desmarcar' : `Marcar como ${sec.feito}`}>
         {checked && <Check size={11} strokeWidth={3.5} />}
       </button>
       <input className="cell-input" inputMode="decimal" data-col={col} value={value} placeholder="—" style={{ '--sec': sec.color }}
-        onChange={(e) => onChange(e.target.value)}
-        onFocus={(e) => e.target.select()}
-        onBlur={(e) => onCommit(e.target.value)}
+        onChange={(e) => onChange(e.target.value)} onFocus={(e) => e.target.select()} onBlur={(e) => onCommit(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); onCommit(e.target.value); moveFocus(e, e.shiftKey ? -1 : 1); }
           else if (e.key === 'ArrowUp') { e.preventDefault(); onCommit(e.target.value); moveFocus(e, -1); }
           else if (e.key === 'Escape') e.target.blur();
         }}
-        title={note || undefined} aria-label={`${item} em ${mes}`} />
+        title={[note, onCard && 'Já incluso na fatura do cartão — não entra no saldo'].filter(Boolean).join(' · ') || undefined} aria-label={`${item} em ${mes}`} />
       {note && <span className="note-flag" aria-hidden="true" />}
     </td>
   );
 }
 
-function MonthView({ sections, categorias, itemColors, mesIdx, raw, isChecked, nota, total, saldo, setRaw, commitValor, toggleCheck, setCellSheet, setSectionSheet, collapsed, setCollapsed, saldoAcumulado, ano }) {
-  const mes = MESES[mesIdx];
-  const s0 = saldo(mes);
-  return (
-    <div className="month-view">
-      {sections.map((s) => {
-        const items = categorias[s.key] || [];
-        if (!items.length && s.custom) return null;
-        const t = total(mes, items);
-        const falta = total(mes, items, 'pendentes');
-        const doneCount = items.filter((it) => isChecked(mes, it)).length;
-        const isCol = collapsed[s.key];
-        return (
-          <section key={s.key} className="mcard" style={{ '--sec': s.color }}>
-            <header className="mcard-head">
-              <button className="mcard-title" onClick={() => setCollapsed((c) => ({ ...c, [s.key]: !c[s.key] }))} aria-expanded={!isCol}>
-                <span className="mcard-ico"><s.Icon size={16} /></span>
-                <span className="mcard-name">{s.label}<small>{doneCount}/{items.length} {s.feito}{doneCount === 1 ? '' : 's'}</small></span>
-              </button>
-              <strong className="num">{fmtBRL(t)}</strong>
-              <button className="icon-btn sm" onClick={() => setSectionSheet(s.key)} aria-label={`Opções de ${s.label}`}><MoreHorizontal size={16} /></button>
-            </header>
-            {!isCol && (
-              <ul className="mlist">
-                {items.map((it) => {
-                  const c = isChecked(mes, it);
-                  const n = nota(mes, it);
-                  return (
-                    <li key={it} className={`mrow ${c ? 'done' : ''}`} style={{ '--ic': itemColors[s.key]?.[it] || s.color }}>
-                      <button className={`mcheck ${c ? 'on' : ''}`} onClick={() => toggleCheck(mes, it)} aria-label={c ? `Desmarcar ${it}` : `Marcar ${it} como ${s.feito}`}>
-                        {c && <Check size={14} strokeWidth={3.5} />}
-                      </button>
-                      <button className="mname" onClick={() => setCellSheet({ tipo: s.key, item: it, mes })}>
-                        <span>{it}</span>
-                        {n && <small><StickyNote size={11} /> {n}</small>}
-                      </button>
-                      <input className="minput num" inputMode="decimal" placeholder="0,00" value={raw(mes, it)}
-                        onChange={(e) => setRaw(mes, it, e.target.value)} onFocus={(e) => e.target.select()} onBlur={(e) => commitValor(mes, it, e.target.value)}
-                        onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }} aria-label={`Valor de ${it}`} />
-                    </li>
-                  );
-                })}
-                {items.length === 0 && <li className="mrow-empty">Nenhum item em {s.label.toLowerCase()}.</li>}
-              </ul>
-            )}
-            {items.length > 0 && falta > 0 && <footer className="mcard-foot"><span>{s.falta}</span><strong className="num">{fmtBRL(falta)}</strong></footer>}
-          </section>
-        );
-      })}
-      <div className={`saldo-card ${s0 < 0 ? 'neg' : ''}`}>
-        <div><span>Saldo de {MESES_LONGOS[mesIdx]}</span><strong className="num">{fmtBRL(s0)}</strong></div>
-        <div><span>Confirmado</span><strong className="num">{fmtBRL(saldo(mes, 'validados'))}</strong></div>
-        <div><span>Acumulado em {ano}</span><strong className="num">{fmtBRL(saldoAcumulado(mesIdx))}</strong></div>
-      </div>
-      <p className="table-hint">Toque no círculo para marcar como pago · toque no nome para anotação e opções</p>
-    </div>
-  );
-}
-
-function AddItemSheet({ initialTipo, sections, mesLabel, nameTaken, onClose, onSave }) {
+function AddItemSheet({ initialTipo, sections, periodLabel, nameTaken, cartoes, onClose, onSave }) {
   const [tipo, setTipo] = useState(initialTipo);
   const [nome, setNome] = useState('');
   const [cor, setCor] = useState('');
   const [valor, setValor] = useState('');
   const [aplicar, setAplicar] = useState('seguintes');
+  const [pagamento, setPagamento] = useState('');
   const [error, setError] = useState('');
   const submit = (e) => {
     e?.preventDefault();
     const n = nome.trim();
     if (!n) return setError('Dê um nome ao item.');
     if (nameTaken(n)) return setError('Já existe um item com esse nome. Use um nome diferente (ex: "Internet casa").');
-    onSave({ tipo, nome: n, cor, valor, aplicar });
+    onSave({ tipo, nome: n, cor, valor, aplicar, pagamento });
   };
   return (
     <Sheet open onClose={onClose} title="Novo item" subtitle="Planilha"
@@ -685,27 +859,31 @@ function AddItemSheet({ initialTipo, sections, mesLabel, nameTaken, onClose, onS
         <Field label="Categoria">
           <div className="chip-wrap">
             {sections.map((s) => (
-              <button type="button" key={s.key} className={`chip chip-sec ${tipo === s.key ? 'on' : ''}`} style={{ '--sec': s.color }} onClick={() => setTipo(s.key)}>
-                <s.Icon size={14} /> {s.label}
-              </button>
+              <button type="button" key={s.key} className={`chip chip-sec ${tipo === s.key ? 'on' : ''}`} style={{ '--sec': s.color }} onClick={() => setTipo(s.key)}><s.Icon size={14} /> {s.label}</button>
             ))}
           </div>
         </Field>
-        <Field label="Nome" error={error}>
-          <input className="input" placeholder="Ex: Aluguel, Salário, Tesouro…" value={nome} onChange={(e) => { setNome(e.target.value); setError(''); }} />
-        </Field>
+        <Field label="Nome" error={error}><input className="input" placeholder="Ex: Aluguel, Salário, Tesouro…" value={nome} onChange={(e) => { setNome(e.target.value); setError(''); }} /></Field>
         <div className="grid-2">
-          <Field label="Valor mensal (opcional)">
+          <Field label="Valor (opcional)">
             <div className="input-affix"><span className="affix">R$</span><input className="input num" inputMode="decimal" placeholder="0,00" value={valor} onChange={(e) => setValor(e.target.value)} /></div>
           </Field>
           <Field label="Aplicar em">
             <select className="input" value={aplicar} onChange={(e) => setAplicar(e.target.value)} disabled={!valor}>
-              <option value="mes">Só {mesLabel}</option>
-              <option value="seguintes">{mesLabel} em diante</option>
-              <option value="todos">Todos os meses</option>
+              <option value="mes">Só {periodLabel}</option>
+              <option value="seguintes">{periodLabel} em diante</option>
+              <option value="todos">O ano todo</option>
             </select>
           </Field>
         </div>
+        {tipo !== 'Rendas' && (
+          <Field label="Forma de pagamento" hint={pagamento.startsWith('cartao:') ? 'Itens no cartão não descontam do saldo: o valor já está na fatura.' : undefined}>
+            <select className="input" value={pagamento} onChange={(e) => setPagamento(e.target.value)}>
+              {PAGAMENTOS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+              {cartoes.map((c) => <option key={c.id} value={`cartao:${c.id}`}>Cartão {c.nome}</option>)}
+            </select>
+          </Field>
+        )}
         <Field label="Cor (opcional)"><ColorSwatches value={cor} onChange={setCor} allowNone /></Field>
         <button type="submit" hidden />
       </form>
@@ -718,11 +896,7 @@ function CategorySheet({ edit, cfg, onClose, onSave, onDelete }) {
   const [op, setOp] = useState(cfg?.operacao || 'subtracao');
   const [cor, setCor] = useState(cfg?.cor || '#8B5CF6');
   const [error, setError] = useState('');
-  const submit = (e) => {
-    e?.preventDefault();
-    const err = onSave({ nome, op, cor });
-    if (err) setError(err); else onClose();
-  };
+  const submit = (e) => { e?.preventDefault(); const err = onSave({ nome, op, cor }); if (err) setError(err); else onClose(); };
   return (
     <Sheet open onClose={onClose} title={edit ? 'Editar categoria' : 'Nova categoria'} subtitle="Planilha"
       footer={<>
@@ -731,10 +905,8 @@ function CategorySheet({ edit, cfg, onClose, onSave, onDelete }) {
         <button className="btn btn-primary" onClick={submit}>{edit ? 'Salvar' : 'Criar'}</button>
       </>}>
       <form onSubmit={submit} className="form">
-        <Field label="Nome" error={error}><input className="input" placeholder="Ex: Viagem, Cartão, Pets" value={nome} onChange={(e) => { setNome(e.target.value); setError(''); }} /></Field>
-        <Field label="Como entra no saldo?">
-          <Segmented full value={op} onChange={setOp} options={[{ value: 'soma', label: 'Entrada (+)' }, { value: 'subtracao', label: 'Saída (−)' }]} />
-        </Field>
+        <Field label="Nome" error={error}><input className="input" placeholder="Ex: Viagem, Pets, Carro" value={nome} onChange={(e) => { setNome(e.target.value); setError(''); }} /></Field>
+        <Field label="Como entra no saldo?"><Segmented full value={op} onChange={setOp} options={[{ value: 'soma', label: 'Entrada (+)' }, { value: 'subtracao', label: 'Saída (−)' }]} /></Field>
         <Field label="Cor"><ColorSwatches value={cor} onChange={setCor} /></Field>
         <button type="submit" hidden />
       </form>
@@ -742,9 +914,10 @@ function CategorySheet({ edit, cfg, onClose, onSave, onDelete }) {
   );
 }
 
-function ItemSheet({ tipo, item, sections, color, list, mesIdx, ano, onClose, onRename, onColor, onMove, onRepeat, onClear, onDelete }) {
+function ItemSheet({ tipo, item, sections, color, list, period, ano, lastLabel, cfg, cartoes, isInvoice, onClose, onRename, onColor, onCfg, onMove, onRepeat, onClear, onDelete }) {
   const [nome, setNome] = useState(item);
   const [showColor, setShowColor] = useState(false);
+  const [meta, setMeta] = useState(cfg.meta ? fmtNum(cfg.meta) : '');
   const sec = sections.find((s) => s.key === tipo);
   const idx = list.indexOf(item);
   return (
@@ -754,11 +927,35 @@ function ItemSheet({ tipo, item, sections, color, list, mesIdx, ano, onClose, on
         <button className="btn btn-primary" disabled={!nome.trim() || nome.trim() === item}>Renomear</button>
       </form>
       {showColor && <div className="pad-y"><ColorSwatches value={color || ''} onChange={(c) => { onColor(c); setShowColor(false); }} allowNone /></div>}
+
+      <div className="item-extra">
+        {tipo !== 'Rendas' && !isInvoice && (
+          <Field label="Forma de pagamento" hint={cfg.pagamento?.startsWith('cartao:') ? 'No cartão: aparece na planilha, mas não desconta do saldo (já está na fatura).' : undefined}>
+            <select className="input" value={cfg.pagamento || ''} onChange={(e) => onCfg({ pagamento: e.target.value })}>
+              {PAGAMENTOS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+              {cartoes.map((c) => <option key={c.id} value={`cartao:${c.id}`}>Cartão {c.nome}</option>)}
+            </select>
+          </Field>
+        )}
+        {isInvoice && <p className="info-line"><CreditCard size={15} /> Este item é a fatura de um cartão. Edite o cartão em Personalizar.</p>}
+        <div className="grid-2">
+          <Field label="Meta (opcional)" hint="Soma tudo que foi confirmado, de todos os anos">
+            <div className="input-affix"><span className="affix"><Target size={14} /></span><input className="input num" inputMode="decimal" placeholder="Ex: 10.000" value={meta} onChange={(e) => setMeta(e.target.value)} onBlur={() => onCfg({ meta: parseUserMoney(meta) || '' })} /></div>
+          </Field>
+          <Field label="Reserva">
+            <button type="button" className={`toggle-row compact ${cfg.reserva ? 'on' : ''}`} style={{ '--sec': 'var(--brand)' }} onClick={() => onCfg({ reserva: !cfg.reserva })}>
+              <span className="mcheck">{cfg.reserva && <Check size={14} strokeWidth={3.5} />}</span>
+              <span>Separar no período anterior</span>
+            </button>
+          </Field>
+        </div>
+      </div>
+
       <ActionList actions={[
         { icon: <Palette size={18} />, label: 'Cor do item', hint: color ? 'Cor personalizada' : 'Usando a cor da categoria', onClick: () => setShowColor((s) => !s) },
         { icon: <ArrowUp size={18} />, label: 'Mover para cima', disabled: idx <= 0, onClick: () => onMove(-1) },
         { icon: <ArrowDown size={18} />, label: 'Mover para baixo', disabled: idx >= list.length - 1, onClick: () => onMove(1) },
-        { icon: <Repeat size={18} />, label: `Repetir valor de ${MESES[mesIdx]} até Dez`, hint: `Copia o valor de ${MESES_LONGOS[mesIdx]}/${ano} para os meses seguintes`, onClick: () => onRepeat(mesIdx) },
+        { icon: <Repeat size={18} />, label: `Repetir valor de ${period.short} até ${lastLabel}`, hint: `Copia o valor de ${period.long}/${ano} para os períodos seguintes`, onClick: onRepeat },
         { icon: <Eraser size={18} />, label: `Limpar valores de ${ano}`, onClick: onClear },
         { divider: true },
         { icon: <Trash2 size={18} />, label: 'Excluir item', danger: true, onClick: onDelete },
@@ -767,28 +964,100 @@ function ItemSheet({ tipo, item, sections, color, list, mesIdx, ano, onClose, on
   );
 }
 
-function CellSheet({ item, mes, ano, sec, value, checked, note, onClose, onSave, onRepeat, onItemOptions }) {
+function CellSheet({ item, period, ano, sec, value, checked, note, card, isLast, lastLabel, quinz, onClose, onSave, onRepeat, onParcelar, onItemOptions }) {
   const [v, setV] = useState(value);
   const [c, setC] = useState(checked);
   const [n, setN] = useState(note);
-  const mi = MESES.indexOf(mes);
+  const [parcelas, setParcelas] = useState(0);
+  const per = parcelas > 1 ? (parseUserMoney(v) || 0) / parcelas : 0;
   return (
-    <Sheet open onClose={onClose} title={item} subtitle={`${MESES_LONGOS[mi]} ${ano} · ${sec?.label}`}
+    <Sheet open onClose={onClose} title={item} subtitle={`${period.long} ${ano} · ${sec?.label}`}
       footer={<>
         <button className="btn btn-ghost mr-auto" onClick={onItemOptions}><Tag size={16} /> Opções do item</button>
-        <button className="btn btn-primary" onClick={() => onSave({ value: v, checked: c, note: n })}>Salvar</button>
+        {parcelas > 1
+          ? <button className="btn btn-primary" disabled={!per} onClick={() => onParcelar(v, parcelas)}><Split size={16} /> Lançar {parcelas}x</button>
+          : <button className="btn btn-primary" onClick={() => onSave({ value: v, checked: c, note: n })}>Salvar</button>}
       </>}>
       <div className="form">
-        <Field label="Valor">
+        <Field label={parcelas > 1 ? 'Valor total da compra' : 'Valor'}>
           <div className="input-affix input-lg"><span className="affix">R$</span><input className="input num" inputMode="decimal" placeholder="0,00" value={v} onChange={(e) => setV(e.target.value)} /></div>
         </Field>
-        <button type="button" className={`toggle-row ${c ? 'on' : ''}`} style={{ '--sec': sec?.color }} onClick={() => setC(!c)}>
-          <span className="mcheck">{c && <Check size={14} strokeWidth={3.5} />}</span>
-          <span>{c ? `Marcado como ${sec?.feito}` : `Marcar como ${sec?.feito}`}</span>
-        </button>
-        <Field label="Anotação"><textarea className="input" rows={3} placeholder="Ex: pago no cartão, vence dia 10…" value={n} onChange={(e) => setN(e.target.value)} /></Field>
-        {mi < 11 && <button type="button" className="btn btn-ghost btn-sm" onClick={() => { onSave({ value: v, checked: c, note: n }); onRepeat(v); }}><Repeat size={15} /> Salvar e repetir até Dez</button>}
+        {card && <p className="info-line"><CreditCard size={15} /> Pago no cartão {card.nome}: este valor não desconta do saldo.</p>}
+        <Field label="Parcelar" hint={parcelas > 1 ? `${parcelas}x de ${fmtBRL(per)} · ${quinz ? 'na mesma quinzena dos próximos meses' : 'nos próximos meses'}, com anotação "Parcela 1/${parcelas}"…` : 'Divide o total em parcelas mensais a partir daqui'}>
+          <div className="chip-wrap">
+            {[0, 2, 3, 4, 6, 10, 12].map((k) => <button type="button" key={k} className={`chip ${parcelas === k ? 'on' : ''}`} onClick={() => setParcelas(k)}>{k ? `${k}x` : 'À vista'}</button>)}
+            <input className="input input-sm parcel-input" type="number" min={2} max={48} placeholder="Outro" value={parcelas > 1 && ![2, 3, 4, 6, 10, 12].includes(parcelas) ? parcelas : ''} onChange={(e) => setParcelas(Math.min(48, Number(e.target.value) || 0))} aria-label="Número de parcelas" />
+          </div>
+        </Field>
+        {parcelas <= 1 && <>
+          <button type="button" className={`toggle-row ${c ? 'on' : ''}`} style={{ '--sec': sec?.color }} onClick={() => setC(!c)}>
+            <span className="mcheck">{c && <Check size={14} strokeWidth={3.5} />}</span>
+            <span>{c ? `Marcado como ${sec?.feito}` : `Marcar como ${sec?.feito}`}</span>
+          </button>
+          <Field label="Anotação"><textarea className="input" rows={3} placeholder="Ex: pago no cartão, crédito em Out, vence dia 10…" value={n} onChange={(e) => setN(e.target.value)} /></Field>
+          {!isLast && <button type="button" className="btn btn-ghost btn-sm" onClick={() => { onSave({ value: v, checked: c, note: n }); onRepeat(v); }}><Repeat size={15} /> Salvar e repetir até {lastLabel}</button>}
+        </>}
       </div>
     </Sheet>
+  );
+}
+
+function ConfigSheet({ settings, onClose, onPeriodo, onRemanescente, onSaveCard, onDeleteCard }) {
+  const [editCard, setEditCard] = useState(null);
+  return (
+    <Sheet open onClose={onClose} title="Personalizar planilha" subtitle="Só para você" size="md">
+      <div className="form">
+        <Field label="Período" hint="Quinzenal: cada mês tem 1ª e 2ª quinzena, cada uma com seu “pago/confirmado”.">
+          <Segmented full value={settings.periodo} onChange={onPeriodo} options={[{ value: 'mensal', label: 'Mensal' }, { value: 'quinzenal', label: 'Quinzenal' }]} />
+        </Field>
+        <button type="button" className={`toggle-row ${settings.remanescente ? 'on' : ''}`} style={{ '--sec': 'var(--brand)' }} onClick={() => onRemanescente(!settings.remanescente)}>
+          <span className="mcheck">{settings.remanescente && <Check size={14} strokeWidth={3.5} />}</span>
+          <span className="toggle-text"><strong>Levar o saldo para o próximo período</strong><small>O saldo confirmado entra como “Saldo anterior” nas rendas do período seguinte (como o seu “Remanescente”).</small></span>
+        </button>
+        <div className="field">
+          <span className="field-label">Cartões de crédito</span>
+          <span className="field-hint">Cada cartão vira um item de fatura em Despesas. Contas marcadas como “pagas no cartão” aparecem na planilha, mas não descontam duas vezes do saldo.</span>
+          <ul className="card-list">
+            {settings.cartoes.map((c) => (
+              <li key={c.id} style={{ '--cc': c.cor }}>
+                <CreditCard size={18} />
+                <span className="grow"><strong>{c.nome}</strong><small>{c.limite ? `Limite ${fmtBRL(c.limite)}` : 'Sem limite definido'}{c.fechamento ? ` · fecha ${c.fechamento}` : ''}{c.vencimento ? ` · vence ${c.vencimento}` : ''}</small></span>
+                <button className="icon-btn sm" onClick={() => setEditCard(c)} aria-label={`Editar ${c.nome}`}><Pencil size={15} /></button>
+              </li>
+            ))}
+          </ul>
+          {editCard ? (
+            <CardForm card={editCard} onCancel={() => setEditCard(null)} onSave={(c) => { onSaveCard(c); setEditCard(null); }} onDelete={editCard.id && settings.cartoes.some((x) => x.id === editCard.id) ? () => { onDeleteCard(editCard.id); setEditCard(null); } : null} />
+          ) : (
+            <button className="btn btn-ghost" onClick={() => setEditCard({ id: '', nome: '', limite: 0, fechamento: '', vencimento: '', cor: '#8B5CF6' })}><Plus size={16} /> Adicionar cartão</button>
+          )}
+        </div>
+      </div>
+    </Sheet>
+  );
+}
+
+function CardForm({ card, onCancel, onSave, onDelete }) {
+  const [c, setC] = useState({ ...card, limiteTxt: card.limite ? fmtNum(card.limite) : '' });
+  const [err, setErr] = useState('');
+  const save = () => {
+    if (!c.nome.trim()) return setErr('Dê um nome ao cartão.');
+    onSave({ id: c.id || uid(), nome: c.nome.trim(), limite: parseUserMoney(c.limiteTxt) || 0, fechamento: c.fechamento, vencimento: c.vencimento, cor: c.cor, item: c.item || `${c.nome.trim()} (fatura)` });
+  };
+  return (
+    <div className="card-form">
+      <div className="grid-2">
+        <Field label="Nome" error={err}><input className="input" placeholder="Ex: Nubank" value={c.nome} onChange={(e) => { setC({ ...c, nome: e.target.value }); setErr(''); }} /></Field>
+        <Field label="Limite"><div className="input-affix"><span className="affix">R$</span><input className="input num" inputMode="decimal" value={c.limiteTxt} onChange={(e) => setC({ ...c, limiteTxt: e.target.value })} /></div></Field>
+        <Field label="Dia de fechamento"><input className="input" inputMode="numeric" placeholder="Ex: 4" value={c.fechamento} onChange={(e) => setC({ ...c, fechamento: e.target.value.replace(/\D/g, '').slice(0, 2) })} /></Field>
+        <Field label="Dia de vencimento"><input className="input" inputMode="numeric" placeholder="Ex: 10" value={c.vencimento} onChange={(e) => setC({ ...c, vencimento: e.target.value.replace(/\D/g, '').slice(0, 2) })} /></Field>
+      </div>
+      <Field label="Cor"><ColorSwatches value={c.cor} onChange={(cor) => setC({ ...c, cor })} /></Field>
+      <div className="row-end">
+        {onDelete && <button className="btn btn-danger-soft btn-sm mr-auto" onClick={onDelete}><Trash2 size={15} /> Remover cartão</button>}
+        <button className="btn btn-ghost btn-sm" onClick={onCancel}>Cancelar</button>
+        <button className="btn btn-primary btn-sm" onClick={save}>Salvar cartão</button>
+      </div>
+    </div>
   );
 }
