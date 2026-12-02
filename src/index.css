@@ -1164,10 +1164,6 @@ body { font-weight: 500; }
 
 /* ============ Planilha: tabela aberta na página (sem "caixa") ============ */
 .page-fill.flow { height: auto; }
-.page-fill.flow .sheet-table-wrap { flex: none; min-height: 0; overflow-x: auto; overflow-y: hidden; }
-.page-fill.flow .sheet-table-wrap.fits { overflow: visible; }
-.page-fill.flow .saldo-row td { bottom: 0; }
-.page-fill.flow .saldo-sub td { position: static; }
 .ptable.single .col-total, .ptable.single col.c-total { display: none; }
 .view-mes .sheet-table-wrap { max-width: 1000px; width: 100%; margin-left: auto !important; margin-right: auto !important; }
 .ptable.ptable-mes { width: 100%; table-layout: fixed; }
@@ -1239,3 +1235,48 @@ body { font-weight: 500; }
 .ptable.compact .total-row td.num, .ptable.compact .saldo-row td.num, .ptable.compact .falta-row td.num, .ptable.compact .carry td.num { font-size: 12.5px; padding-left: 3px !important; padding-right: 3px !important; white-space: nowrap; letter-spacing: -.01em; }
 .ptable.compact .sec-toggle { font-size: 12.5px; gap: 5px; }
 .ptable.compact .sec-toggle .count { display: none; }
+
+/* ============ Cartões de crédito ============ */
+.credit-card.cc-btn { border: 0; text-align: left; cursor: pointer; font: inherit; transition: transform .12s, box-shadow .12s; }
+.credit-card.cc-btn:hover { transform: translateY(-2px); box-shadow: 0 10px 22px color-mix(in srgb, var(--cc) 38%, transparent); }
+.cc-add { display: inline-flex; align-items: center; gap: 3px; font-weight: 800; background: rgba(255,255,255,.2); border-radius: 999px; padding: 1px 8px; }
+.cc-hero { border-radius: 20px; padding: 16px 18px; color: #fff; background: linear-gradient(135deg, var(--cc), color-mix(in srgb, var(--cc) 55%, #000)); display: flex; flex-direction: column; gap: 6px; box-shadow: 0 10px 24px color-mix(in srgb, var(--cc) 30%, transparent); }
+.cc-hero .cc-top small { opacity: .85; }
+.cc-hero-mid { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 2px; }
+.cc-hero-mid > span { font-size: 13px; font-weight: 700; opacity: .92; display: flex; align-items: center; gap: 8px; }
+.cc-hero-mid strong { font-size: 32px; font-weight: 900; letter-spacing: -.02em; line-height: 1.1; }
+.cc-hero-mid small { font-size: 12.5px; opacity: .88; }
+.cc-status { font-style: normal; font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,.22); }
+.cc-status.st-aberta { background: #fff; color: var(--cc); }
+.cc-hero .cc-bar { background: rgba(255,255,255,.25); }
+.cc-hero .cc-bar span { background: #fff; }
+.cc-nav { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.cc-cats { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+.cc-cats ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.cc-cats li > button { width: 100%; border: 0; background: transparent; padding: 6px 6px; border-radius: 8px; display: flex; flex-direction: column; gap: 5px; cursor: pointer; font: inherit; color: var(--text); text-align: left; }
+.cc-cats li > button:hover, .cc-cats li > button.on { background: var(--surface-2); }
+.cc-cats .rank-top { display: flex; justify-content: space-between; font-size: 13.5px; font-weight: 700; }
+.cc-cats .rank-bar { height: 6px; border-radius: 6px; background: var(--line); overflow: hidden; display: block; }
+.cc-cats .rank-bar span { display: block; height: 100%; border-radius: 6px; }
+.cc-list { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; list-style: none; margin: 0; padding: 0; }
+.parc-other { width: 76px; }
+.cell-locked { cursor: pointer; border: 0; background: transparent; font: inherit; width: 100%; }
+.cell .cell-locked { text-decoration: underline dotted color-mix(in srgb, var(--sec, var(--brand)) 60%, transparent); text-underline-offset: 3px; }
+.minput.cell-locked { text-align: right; text-decoration: underline dotted; text-underline-offset: 3px; }
+.icon-btn.xs { width: 24px; height: 24px; border-radius: 6px; flex-shrink: 0; color: var(--muted); }
+.icon-btn.xs:hover { color: var(--brand-text); background: var(--brand-softer); }
+.cc-new { flex: 0 0 150px; border: 2px dashed var(--line-2); border-radius: var(--r-lg); background: transparent; color: var(--muted); font: inherit; font-weight: 800; font-size: 13.5px; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; min-height: 96px; }
+.cc-new:hover { border-color: var(--brand); color: var(--brand-text); background: var(--brand-softer); }
+.ptable.ptable-mes col.c-mes { width: auto; }
+
+
+/* Planilha no computador: a tabela ocupa a altura da tela e rola nos dois sentidos
+   (como no Excel), com cabeçalho, coluna de itens e saldo sempre visíveis — em qualquer zoom. */
+.page-fill.flow .sheet-table-wrap { flex: none; min-height: 320px; max-height: calc(100dvh - 104px); overflow: auto; overscroll-behavior: auto; scroll-margin-top: 12px; }
+.view-mes.page-fill.flow .sheet-table-wrap { max-height: none; overflow-x: auto; overflow-y: visible; }
+.sheet-table-wrap::-webkit-scrollbar { width: 12px; height: 12px; }
+.sheet-table-wrap::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 10px; border: 3px solid var(--surface); }
+.sheet-table-wrap::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+.sheet-table-wrap::-webkit-scrollbar-track { background: var(--surface-2); }
+.sheet-table-wrap::-webkit-scrollbar-corner { background: var(--surface-2); }
+.sheet-table-wrap.panning { cursor: grabbing; user-select: none; }

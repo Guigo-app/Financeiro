@@ -529,16 +529,18 @@ function ExpenseSheet({ exp, grupo, members, onClose, onDelete, onManageCats }) 
   );
 }
 
-function CategoriesSheet({ grupo, focusId, onClose }) {
+// onSave (opcional): grava as categorias em outro lugar (ex.: categorias pessoais dos cartões)
+export function CategoriesSheet({ grupo, focusId, onClose, onSave }) {
   const toast = useToast();
   const confirm = useConfirm();
-  const saveCats = useSaveCats(grupo);
+  const saveGroupCats = useSaveCats(grupo);
+  const saveCats = onSave ? async (list) => { onSave(list); return true; } : saveGroupCats;
   const cats = catsOf(grupo);
   const [open, setOpen] = useState(focusId || null);
   const [newSub, setNewSub] = useState('');
   const [editCat, setEditCat] = useState(null); // { id?, nome, icone, cor }
   const [saving, setSaving] = useState(false);
-  const missing = grupo.categorias === undefined;
+  const missing = !onSave && grupo.categorias === undefined;
 
   const persist = async (list) => { setSaving(true); const ok = await saveCats(list); setSaving(false); return ok; };
   const setSubs = (c, subs) => persist(withCatPatch(grupo, c.id, { subs }));
