@@ -1,8 +1,8 @@
-import { defineConfig } from 'vite'
-import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
 
-// https://vitejs.dev/config/
+// base relativa: o app funciona em qualquer pasta do GitHub Pages (/Financeiro/, /Financeiro2/…)
 export default defineConfig({
   plugins: [react()],
-  base: '/Financeiro/', 
-})
+  base: './',
+});
