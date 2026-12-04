@@ -1,22 +1,24 @@
 // Cartões de crédito: detalhe da fatura, lançamento de compras e cadastro do cartão.
 import { useState } from 'react';
-import { CreditCard, Plus, Pencil, Trash2, Tags } from 'lucide-react';
+import { CreditCard, Plus, Pencil, Trash2, Tags, Upload, Check, FileText, LoaderCircle } from 'lucide-react';
 import { fmtBRL, fmtNum, parseUserMoney, todayISO, isoFromDate, addDays, fmtDataCurta, uid } from '../lib/utils';
 import { catsOf, catOf, parseCat, encodeCat, labelOf, withCatPatch } from '../lib/expenseCats';
-import { faturaAtual, faturaDaCompra, itensDaFatura, faturaLabel, stepFatura, cmpFatura, limiteUsado, catsPessoais, parcelasDa } from '../lib/cards';
+import { importarItens, sameFatura, dataNaFatura, faturaAtual, faturaDaCompra, itensDaFatura, faturaLabel, stepFatura, cmpFatura, limiteUsado, catsPessoais, parcelasDa } from '../lib/cards';
 import { Sheet, Field, Stepper, ColorSwatches, Empty } from '../components/ui';
 import { CategoriesSheet } from './Contas';
+import { linhasDoPdf, lerFaturaTexto, lerFaturaCsv, categoriaAuto, chaveDesc } from '../lib/importFatura';
 
 const pad = (n) => String(n).padStart(2, '0');
 
 // ---------- Detalhe do cartão (fatura por mês) ----------
-export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClose, onSaveCompra, onDeleteCompra, onSaveCats, onSaveCard, onDeleteCard }) {
+export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClose, onSaveCompra, onDeleteCompra, onSaveCats, onSaveCard, onDeleteCard, onImport }) {
   const atual = faturaAtual(card);
   const [fat, setFat] = useState(inicio || atual);
   const [compraSheet, setCompraSheet] = useState(null); // {} | { compra }
   const [catsOpen, setCatsOpen] = useState(null);
   const [editing, setEditing] = useState(false);
   const [catFilter, setCatFilter] = useState('');
+  const [importOpen, setImportOpen] = useState(false);
   const pseudo = catsPessoais(settings);
   const compras = settings.compras || [];
 
@@ -41,7 +43,8 @@ export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClos
       footer={<>
         <button className="btn btn-ghost mr-auto" onClick={() => setCatsOpen({})}><Tags size={16} /><span className="hide-sm">Categorias</span></button>
         <button className="btn btn-ghost" onClick={() => setEditing(!editing)}><Pencil size={16} /><span className="hide-sm">Editar cartão</span></button>
-        <button className="btn btn-primary" onClick={() => setCompraSheet({})}><Plus size={16} /> Lançar compra</button>
+        <button className="btn btn-ghost" onClick={() => setImportOpen(true)} title="Importar a fatura (PDF ou CSV)"><Upload size={16} /><span className="hide-sm">Importar fatura</span></button>
+        <button className="btn btn-primary" onClick={() => setCompraSheet({ fatura: fat })}><Plus size={16} /> {cmpFatura(fat, atual) === 0 ? 'Lançar compra' : `Lançar em ${faturaLabel(fat)}`}</button>
       </>}>
       {editing ? (
         <CardForm card={card} onCancel={() => setEditing(false)} onSave={(c) => { onSaveCard(c); setEditing(false); }} onDelete={() => onDeleteCard(card.id)} />
@@ -83,7 +86,8 @@ export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClos
 
           {itens.length === 0 ? (
             <Empty icon="💳" title={`Nenhuma compra na fatura de ${faturaLabel(fat, true).toLowerCase()}`}
-              text={total ? 'O valor mostrado vem do que foi digitado na planilha.' : undefined} />
+              text={total ? 'O valor mostrado vem do que foi digitado na planilha.' : undefined}
+              action={<button className="btn btn-primary" onClick={() => setCompraSheet({ fatura: fat })}><Plus size={16} /> Lançar nesta fatura</button>} />
           ) : (
             <ul className="exp-list cc-list">
               {shown.map((x) => {
@@ -94,8 +98,9 @@ export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClos
                       <span className="exp-cat" style={{ '--c': c.cor }} title={c.nome}>{c.icone}</span>
                       <span className="exp-text">
                         <strong>{x.compra.titulo || c.nome}</strong>
+                        {x.compra.descOriginal && x.compra.titulo !== x.compra.descOriginal && <small className="muted">{x.compra.descOriginal}</small>}
                         <small className="exp-catline" style={{ '--c': c.cor }}>{c.nome}{subName ? ` › ${subName}` : ''}</small>
-                        <small>{fmtDataCurta(x.compra.data)}{x.n > 1 ? ` · parcela ${x.k}/${x.n}` : ''}</small>
+                        <small>{fmtDataCurta(x.compra.data)}{x.recorrente ? ' · 🔁 mensal' : x.n > 1 ? ` · parcela ${x.k}/${x.n}` : ''}{x.compra.previsao ? ' · prevista' : ''}{x.compra.importado && !x.compra.previsao ? ' · importado' : ''}</small>
                         {x.compra.obs && <small className="exp-desc">{x.compra.obs}</small>}
                       </span>
                       <span className="exp-amt">
@@ -112,24 +117,31 @@ export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClos
         </>
       )}
 
-      {compraSheet && <CompraSheet compra={compraSheet.compra} card={card} cards={cards} settings={settings} onClose={() => setCompraSheet(null)}
+      {compraSheet && <CompraSheet compra={compraSheet.compra} fatura={compraSheet.fatura} card={card} cards={cards} settings={settings} onClose={() => setCompraSheet(null)}
         onManageCats={(focus) => setCatsOpen({ focus })} onSaveCats={onSaveCats}
-        onSave={(c) => { onSaveCompra(c); setCompraSheet(null); const f = faturaDaCompra(cards.find((k) => k.id === c.cartao) || card, c.data); if (c.cartao === card.id) setFat(f); }}
+        onSave={(c, aprender) => { onSaveCompra(c, aprender); setCompraSheet(null); const f = c.fatura || faturaDaCompra(cards.find((k) => k.id === c.cartao) || card, c.data); if (c.cartao === card.id) setFat(f); }}
         onDelete={(c) => { onDeleteCompra(c); setCompraSheet(null); }} />}
       {catsOpen && <CategoriesSheet grupo={pseudo} focusId={catsOpen.focus} onSave={onSaveCats} onClose={() => setCatsOpen(null)} />}
+      {importOpen && <ImportSheet cards={cards} cardId={card.id} settings={settings} fatura={fat} onClose={() => setImportOpen(false)}
+        onImport={(r) => { onImport(r); setImportOpen(false); setFat(r.fatura); }} />}
     </Sheet>
   );
 }
 
 // ---------- Lançar / editar compra no cartão ----------
 const PARC = [1, 2, 3, 4, 5, 6, 10, 12];
-function CompraSheet({ compra, card, cards, settings, onClose, onSave, onDelete, onManageCats, onSaveCats }) {
+function CompraSheet({ compra, fatura, card, cards, settings, onClose, onSave, onDelete, onManageCats, onSaveCats }) {
+  // fatura escolhida à mão (ex.: lançar numa fatura de meses anteriores)
+  const fatInicial = compra ? compra.fatura || null : fatura && !sameFatura(fatura, faturaAtual(card)) ? fatura : null;
+  const [fatSel, setFatSel] = useState(fatInicial);
   const pseudo = catsPessoais(settings);
   const cats = catsOf(pseudo);
   const init = parseCat(compra?.categoria);
   const [cartao, setCartao] = useState(compra?.cartao || card.id);
   const [valor, setValor] = useState(compra ? fmtNum(compra.valor) : '');
   const [parcelas, setParcelas] = useState(compra?.parcelas || 1);
+  const [recorrente, setRecorrente] = useState(!!compra?.recorrente);
+  const [ate, setAte] = useState(compra?.ate || null); // última fatura da recorrência (null = sem fim)
   const [outraParc, setOutraParc] = useState(compra && !PARC.includes(compra.parcelas) ? String(compra.parcelas) : '');
   const [cat, setCat] = useState(init.cat || (compra ? 'outros' : ''));
   const [sub, setSub] = useState(init.sub || (init.text ? '__outro' : ''));
@@ -137,7 +149,8 @@ function CompraSheet({ compra, card, cards, settings, onClose, onSave, onDelete,
   const [guardar, setGuardar] = useState(false);
   const [titulo, setTitulo] = useState(compra?.titulo || '');
   const [obs, setObs] = useState(compra?.obs || '');
-  const [data, setData] = useState(compra?.data || todayISO());
+  const [data, setDataRaw] = useState(compra?.data || (fatInicial ? dataNaFatura(card, fatInicial) : todayISO()));
+  const setData = (iso) => { setDataRaw(iso); setFatSel(null); }; // mudou a data: a fatura volta a ser calculada
   const [error, setError] = useState('');
 
   const cardSel = cards.find((c) => c.id === cartao) || card;
@@ -147,14 +160,14 @@ function CompraSheet({ compra, card, cards, settings, onClose, onSave, onDelete,
   const subObj = subs.find((x) => x.id === sub);
   const isOutros = cat === 'outros';
   const yest = isoFromDate(addDays(new Date(), -1));
-  const prev = n > 0 ? parcelasDa(cardSel, { valor: n, parcelas, data }) : [];
-  const first = faturaDaCompra(cardSel, data);
+  const first = fatSel || faturaDaCompra(cardSel, data);
+  const prev = n > 0 && !recorrente ? parcelasDa(cardSel, { valor: n, parcelas, data, fatura: first }) : [];
   const last = prev[prev.length - 1];
 
   const chooseCat = (id) => { setCat(cat === id ? '' : id); setSub(''); setOutro(''); setGuardar(false); setError(''); };
 
   const save = () => {
-    if (!(n > 0)) return setError('Informe um valor maior que zero.');
+    if (!n) return setError('Informe o valor.');
     if (!cat) return setError('Escolha uma categoria.');
     if (sub === '__outro' && !outro.trim()) return setError('Escreva qual é a subcategoria em “Outro”.');
     let subId = sub && sub !== '__outro' ? sub : '';
@@ -165,12 +178,16 @@ function CompraSheet({ compra, card, cards, settings, onClose, onSave, onDelete,
       else { const novo = { id: uid(), nome: text }; onSaveCats(withCatPatch(pseudo, cat, { subs: [...subs, novo] })); subId = novo.id; }
       text = '';
     }
-    const autoTitulo = (isOutros && titulo.trim()) || subObj?.nome || (sub === '__outro' && outro.trim()) || catObj?.nome || 'Compra';
-    onSave({ id: compra?.id || uid(), cartao, data, valor: n, parcelas: Math.max(1, parcelas), titulo: autoTitulo, categoria: encodeCat(cat, subId, text), obs: obs.trim() });
+    const autoTitulo = titulo.trim() || compra?.descOriginal || subObj?.nome || (sub === '__outro' && outro.trim()) || catObj?.nome || 'Compra';
+    const extra = recorrente ? { recorrente: true, ...(ate ? { ate } : {}), parcelas: 1 } : { parcelas: Math.max(1, parcelas) };
+    const categoria = encodeCat(cat, subId, text);
+    onSave({ ...(compra || {}), id: compra?.id || uid(), cartao, data, ...(fatSel ? { fatura: fatSel } : {}), valor: n, ...extra, titulo: autoTitulo, categoria, obs: obs.trim(), ...(compra?.importado ? { editado: true, previsao: false } : {}) },
+      // compra importada: lembrar nome e categoria para a mesma loja nas próximas faturas
+      compra?.descOriginal ? { chave: chaveDesc(compra.descOriginal), categoria, nome: titulo.trim() && titulo.trim() !== compra.descOriginal ? titulo.trim() : '' } : null);
   };
 
   return (
-    <Sheet open onClose={onClose} title={compra ? 'Editar compra' : 'Lançar compra'} subtitle={`💳 ${cardSel.nome}`}
+    <Sheet open onClose={onClose} title={compra ? 'Editar compra' : 'Lançar compra'} subtitle={`💳 ${cardSel.nome} · fatura de ${faturaLabel(first, true)}`}
       footer={<>
         {compra && <button className="btn btn-danger-soft mr-auto" onClick={() => onDelete(compra)}><Trash2 size={16} /> Excluir</button>}
         <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
@@ -184,15 +201,33 @@ function CompraSheet({ compra, card, cards, settings, onClose, onSave, onDelete,
             </div>
           </Field>
         )}
+        <Field label={recorrente ? 'Nome da assinatura' : 'Nome da compra (opcional)'}
+          hint={compra?.descOriginal ? `No extrato: ${compra.descOriginal}` : recorrente ? 'Ex: Netflix, academia, curso…' : 'Ex: Sofá, presente da mãe… Se ficar vazio, usa a categoria.'}>
+          <input className="input" placeholder={compra?.descOriginal || 'Ex: Sofá'} value={titulo} onChange={(e) => setTitulo(e.target.value)} />
+        </Field>
         <Field label={parcelas > 1 ? 'Valor total da compra' : 'Valor'}>
           <div className="input-affix input-lg"><span className="affix">R$</span><input className="input num" inputMode="decimal" placeholder="0,00" value={valor} onChange={(e) => { setValor(e.target.value); setError(''); }} data-autofocus /></div>
         </Field>
+        <button type="button" className={`toggle-row ${recorrente ? 'on' : ''}`} onClick={() => setRecorrente(!recorrente)}>
+          <span className="mcheck">{recorrente && <Check size={14} strokeWidth={3.5} />}</span>
+          <span>🔁 Repete todo mês <small className="muted">(assinatura, mensalidade)</small></span>
+        </button>
+        {recorrente ? (
+          <Field label="Até quando?" hint={ate ? `Última cobrança na fatura de ${faturaLabel(ate, true)}` : 'Sem data para acabar: entra em todas as faturas (até o fim do ano que vem).'}>
+            <div className="chip-wrap">
+              <button type="button" className={`chip ${!ate ? 'on' : ''}`} onClick={() => setAte(null)}>Sem fim</button>
+              {ate ? <Stepper label={faturaLabel(ate, true)} onPrev={() => setAte(stepFatura(ate, -1))} onNext={() => setAte(stepFatura(ate, 1))} />
+                : <button type="button" className="chip" onClick={() => setAte(stepFatura(first, 11))}>Definir fim</button>}
+            </div>
+          </Field>
+        ) : (
         <Field label="Parcelas" hint={parcelas > 1 && n > 0 ? `${parcelas}× de ${fmtBRL(prev[0]?.valor || 0)}` : undefined}>
           <div className="chip-wrap">
             {PARC.map((p) => <button type="button" key={p} className={`chip ${parcelas === p && !outraParc ? 'on' : ''}`} onClick={() => { setParcelas(p); setOutraParc(''); }}>{p === 1 ? 'À vista' : `${p}×`}</button>)}
             <input className="input input-sm parcel-input" inputMode="numeric" placeholder="Outro" value={outraParc} onChange={(e) => { const v = e.target.value.replace(/\D/g, '').slice(0, 2); setOutraParc(v); setParcelas(Math.max(1, Number(v) || 1)); }} aria-label="Outro número de parcelas" />
           </div>
         </Field>
+        )}
         <Field label="Categoria">
           <div className="cat-grid">
             {cats.map((c) => (
@@ -225,11 +260,6 @@ function CompraSheet({ compra, card, cards, settings, onClose, onSave, onDelete,
           <button type="button" className="btn-link small add-sub-link" onClick={() => onManageCats(catObj.id)}><Plus size={12} /> Criar subcategorias para {catObj.nome}</button>
         )}
         <Field label="Observações (opcional)"><textarea className="input" rows={2} placeholder="Detalhes da compra" value={obs} onChange={(e) => setObs(e.target.value)} /></Field>
-        {isOutros && (
-          <Field label="O que foi? (opcional)" hint="Informação extra para compras em “Outros”.">
-            <input className="input" placeholder="Ex: Presente, assinatura, taxa…" value={titulo === 'Outros' ? '' : titulo} onChange={(e) => setTitulo(e.target.value)} />
-          </Field>
-        )}
         <Field label="Data da compra">
           <div className="chip-wrap">
             <button type="button" className={`chip ${data === todayISO() ? 'on' : ''}`} onClick={() => setData(todayISO())}>Hoje</button>
@@ -237,11 +267,10 @@ function CompraSheet({ compra, card, cards, settings, onClose, onSave, onDelete,
             <input className="input input-sm date-chip" type="date" value={data} onChange={(e) => setData(e.target.value || todayISO())} aria-label="Outra data" />
           </div>
         </Field>
-        <p className="pay-info">
-          Entra na fatura de <strong>{faturaLabel(first, true)}</strong>
-          {last && last.n > 1 && <> e vai até <strong>{faturaLabel(last, true)}</strong></>}.
-          {!cardSel.fechamento && ' (Defina o dia de fechamento no cartão para calcular a fatura certa.)'}
-        </p>
+        <Field label="Fatura" hint={last && last.n > 1 ? `Parcelas até ${faturaLabel(last, true)}` : fatSel ? 'Escolhida por você' : 'Calculada pela data e pelo fechamento do cartão'}>
+          <Stepper wide label={faturaLabel(first, true)} onPrev={() => setFatSel(stepFatura(first, -1))} onNext={() => setFatSel(stepFatura(first, 1))} onLabelClick={() => setFatSel(null)} />
+        </Field>
+        {!cardSel.fechamento && <p className="pay-info">Defina o dia de fechamento no cartão para a fatura ser calculada certinho pela data.</p>}
         {error && <div className="alert alert-error">{error}</div>}
       </div>
     </Sheet>
@@ -254,7 +283,7 @@ export function CardForm({ card, onCancel, onSave, onDelete }) {
   const [err, setErr] = useState('');
   const save = () => {
     if (!c.nome.trim()) return setErr('Dê um nome ao cartão.');
-    onSave({ id: c.id || uid(), nome: c.nome.trim(), limite: parseUserMoney(c.limiteTxt) || 0, fechamento: c.fechamento, vencimento: c.vencimento, cor: c.cor, item: c.item || `${c.nome.trim()} (fatura)` });
+    onSave({ id: c.id || uid(), nome: c.nome.trim(), limite: parseUserMoney(c.limiteTxt) || 0, fechamento: c.fechamento, vencimento: c.vencimento, cor: c.cor, item: c.item || `Cartão ${c.nome.trim()}` });
   };
   return (
     <div className="card-form">
@@ -274,3 +303,129 @@ export function CardForm({ card, onCancel, onSave, onDelete }) {
   );
 }
 
+
+// ---------- Importar fatura (PDF ou CSV) ----------
+export function ImportSheet({ cards, cardId, settings, fatura, onClose, onImport }) {
+  const [cartao, setCartao] = useState(cardId || cards[0]?.id);
+  const [estado, setEstado] = useState('arquivo'); // arquivo | lendo | revisar
+  const [erro, setErro] = useState('');
+  const [lido, setLido] = useState(null); // { banco, fatura, totalPagar, totalLancado, nome }
+  const [itens, setItens] = useState([]); // + { incluir, categoria }
+  const [fat, setFat] = useState(fatura || null);
+  const [prever, setPrever] = useState(true);
+  const pseudo = catsPessoais(settings);
+  const cats = catsOf(pseudo);
+  const regras = settings.cartaoRegras || {};
+  const card = cards.find((c) => c.id === cartao) || cards[0];
+
+  const opcoes = [];
+  cats.forEach((c) => { opcoes.push({ v: c.id, l: `${c.icone} ${c.nome}` }); (c.subs || []).forEach((s) => opcoes.push({ v: `${c.id}::${s.id}`, l: `\u00a0\u00a0\u00a0${c.nome} › ${s.nome}` })); });
+  const valida = (v) => (opcoes.some((o) => o.v === v) ? v : opcoes.some((o) => o.v === v.split('::')[0]) ? v.split('::')[0] : 'outros');
+
+  const ler = async (file) => {
+    if (!file) return;
+    setErro(''); setEstado('lendo');
+    try {
+      const isPdf = /pdf$/i.test(file.type) || /\.pdf$/i.test(file.name);
+      const r = isPdf ? lerFaturaTexto(await linhasDoPdf(file)) : lerFaturaCsv(await file.text());
+      if (r.erro) throw new Error(r.erro);
+      if (!r.itens.length) throw new Error('Não encontrei lançamentos neste arquivo. Ele é a fatura do cartão (PDF do banco ou CSV exportado)?');
+      setLido({ ...r, nome: file.name });
+      if (r.fatura) setFat(r.fatura);
+      const nomes = settings.cartaoNomes || {};
+      setItens(r.itens.map((x) => ({ ...x, incluir: true, nome: nomes[chaveDesc(x.desc)] || '', categoria: valida(categoriaAuto(x.desc, regras)) })));
+      setEstado('revisar');
+    } catch (e) {
+      setErro(e.message || 'Não consegui ler o arquivo.');
+      setEstado('arquivo');
+    }
+  };
+
+  const sel = itens.filter((x) => x.incluir);
+  const soma = sel.reduce((a, x) => a + x.valor, 0);
+  const somaTudo = itens.reduce((a, x) => a + x.valor, 0);
+  const confere = lido?.totalLancado != null && Math.abs(lido.totalLancado - somaTudo) < 0.02;
+  const porCat = {};
+  sel.forEach((x) => { const l = labelOf(pseudo, x.categoria); const k = l.key; porCat[k] = porCat[k] || { ...l.cat, total: 0 }; porCat[k].total += x.valor; });
+  const resumoCats = Object.values(porCat).sort((a, b) => b.total - a.total);
+  const setCat = (i, v) => setItens((list) => {
+    const alvo = chaveDesc(list[i].desc);
+    // mesma loja no resto da lista acompanha a escolha
+    return list.map((x, j) => (j === i || (chaveDesc(x.desc) === alvo && x.categoria === list[i].categoria) ? { ...x, categoria: v } : x));
+  });
+
+  const importar = () => {
+    if (!fat) return setErro('Escolha a fatura (mês) em que estes lançamentos entram.');
+    const aprendidas = { ...regras };
+    const nomes = { ...(settings.cartaoNomes || {}) };
+    sel.forEach((x) => { aprendidas[chaveDesc(x.desc)] = x.categoria; if (x.nome.trim()) nomes[chaveDesc(x.desc)] = x.nome.trim(); });
+    onImport({ cartao: card.id, fatura: fat, compras: importarItens(card, settings.compras, fat, sel, { prever }), regras: aprendidas, nomes, n: sel.length, total: soma });
+  };
+
+  return (
+    <Sheet open onClose={onClose} title="Importar fatura" subtitle={card ? `💳 ${card.nome}` : 'Cartões'} size="lg"
+      footer={estado === 'revisar' ? <>
+        <button className="btn btn-ghost mr-auto" onClick={() => { setEstado('arquivo'); setItens([]); setLido(null); }}>Outro arquivo</button>
+        <button className="btn btn-primary" onClick={importar} disabled={!sel.length}><Upload size={16} /> Importar {sel.length} lançamento(s)</button>
+      </> : <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>}>
+      <div className="form">
+        {cards.length > 1 && (
+          <Field label="Cartão">
+            <div className="chip-wrap">
+              {cards.map((c) => <button type="button" key={c.id} className={`chip chip-list ${cartao === c.id ? 'on' : 'off-soft'}`} style={{ '--c': c.cor || '#8B5CF6' }} onClick={() => setCartao(c.id)}><CreditCard size={13} /> {c.nome}</button>)}
+            </div>
+          </Field>
+        )}
+        {estado !== 'revisar' ? (
+          <>
+            <label className={`drop-zone ${estado === 'lendo' ? 'busy' : ''}`}>
+              <input type="file" accept=".pdf,.csv,application/pdf,text/csv" onChange={(e) => ler(e.target.files?.[0])} disabled={estado === 'lendo'} />
+              {estado === 'lendo' ? <LoaderCircle size={28} className="spin" /> : <FileText size={28} />}
+              <strong>{estado === 'lendo' ? 'Lendo a fatura…' : 'Escolher o arquivo da fatura'}</strong>
+              <small>PDF da fatura (Nubank e parecidos) ou CSV exportado do app do banco. O arquivo é lido aqui no aparelho, não vai para nenhum servidor.</small>
+            </label>
+            {erro && <div className="alert alert-error">{erro}</div>}
+          </>
+        ) : (
+          <>
+            <div className="imp-head">
+              <div><small>Arquivo</small><strong>{lido?.nome}</strong></div>
+              <div><small>Lançamentos</small><strong className="num">{fmtBRL(somaTudo)}</strong>{lido?.totalLancado != null && <span className={confere ? 'ok' : 'warn'}>{confere ? '✓ confere com a fatura' : `fatura diz ${fmtBRL(lido.totalLancado)}`}</span>}</div>
+              {lido?.totalPagar != null && <div><small>Total a pagar</small><strong className="num">{fmtBRL(lido.totalPagar)}</strong><span className="muted">já descontados os pagamentos</span></div>}
+            </div>
+            <Field label="Entra na fatura de" hint={lido?.fatura ? 'Lido do vencimento da fatura.' : 'Escolha o mês da fatura.'}>
+              <Stepper wide label={fat ? faturaLabel(fat, true) : 'Escolher'} onPrev={() => setFat(stepFatura(fat || faturaAtual(card), -1))} onNext={() => setFat(stepFatura(fat || faturaAtual(card), 1))} />
+            </Field>
+            {itens.some((x) => x.parcela && x.parcela.k < x.parcela.n) && (
+              <button type="button" className={`toggle-row ${prever ? 'on' : ''}`} onClick={() => setPrever(!prever)}>
+                <span className="mcheck">{prever && <Check size={14} strokeWidth={3.5} />}</span>
+                <span>Prever as próximas parcelas nas faturas seguintes <small className="muted">(trocadas pelas reais quando importar a próxima fatura)</small></span>
+              </button>
+            )}
+            <div className="imp-cats">
+              {resumoCats.map((c) => <span key={c.id} style={{ '--c': c.cor }}>{c.icone} {c.nome} <b className="num">{fmtBRL(c.total)}</b></span>)}
+            </div>
+            <ul className="imp-list">
+              {itens.map((x, i) => (
+                <li key={i} className={x.incluir ? '' : 'off'}>
+                  <input type="checkbox" className="cbx" checked={x.incluir} onChange={() => setItens((l) => l.map((y, j) => (j === i ? { ...y, incluir: !y.incluir } : y)))} aria-label={`Incluir ${x.desc}`} />
+                  <span className="imp-desc">
+                    <input className="imp-name" value={x.nome} placeholder={x.desc} onChange={(e) => { const v = e.target.value; setItens((l) => l.map((y, j) => (j === i ? { ...y, nome: v } : y))); }} aria-label={`Nome para ${x.desc}`} title="Dê um nome para esta compra (ex.: Sofá)" />
+                    {x.nome && <small className="muted">{x.desc}</small>}
+                    <small>{fmtDataCurta(x.data)}{x.parcela ? ` · parcela ${x.parcela.k}/${x.parcela.n}` : ''}{x.estorno ? ' · estorno/desconto' : ''}</small>
+                  </span>
+                  <select className="input input-sm imp-sel" value={x.categoria} onChange={(e) => setCat(i, e.target.value)} aria-label={`Categoria de ${x.desc}`}>
+                    {opcoes.map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}
+                  </select>
+                  <strong className={`num imp-val ${x.valor < 0 ? 'pos' : ''}`}>{fmtBRL(x.valor)}</strong>
+                </li>
+              ))}
+            </ul>
+            <p className="table-hint">Toque no nome para renomear (ex.: “Sofá”). Nomes e categorias ficam guardados: na próxima fatura, a mesma loja já vem certa. Depois de importar, tudo continua editável no cartão.</p>
+            {erro && <div className="alert alert-error">{erro}</div>}
+          </>
+        )}
+      </div>
+    </Sheet>
+  );
+}

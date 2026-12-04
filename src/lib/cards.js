@@ -21,7 +21,16 @@ export function faturaDaCompra(card, iso) {
 export const faturaAtual = (card) => faturaDaCompra(card, todayISO());
 
 // Divide a compra em parcelas, uma por fatura (centavos certinhos na última)
+// Recorrente (assinatura/mensalidade): entra em toda fatura, de onde começou até "ate" (ou até o fim do ano que vem)
 export function parcelasDa(card, compra) {
+  if (compra.recorrente) {
+    const ini = compra.fatura || faturaDaCompra(card, compra.data);
+    const hoje = new Date();
+    const lim = compra.ate || { y: hoje.getFullYear() + 1, m: 11 };
+    const out = [];
+    for (let f = ini, k = 1; (f.y - lim.y) * 12 + (f.m - lim.m) <= 0 && k <= 120; f = norm(f.y, f.m + 1), k++) out.push({ ...f, k, n: 0, valor: Number(compra.valor) || 0, recorrente: true });
+    return out;
+  }
   const n = Math.max(1, Number(compra.parcelas) || 1);
   const totalC = Math.round((Number(compra.valor) || 0) * 100);
   const base = Math.floor(totalC / n);
@@ -96,7 +105,7 @@ export function limiteUsado(card, compras) {
   let usado = 0;
   (compras || []).forEach((c) => {
     if (c.cartao !== card.id) return;
-    parcelasDa(card, c).forEach((p) => { if (cmpFatura(p, atual) >= 0) usado += p.valor; });
+    parcelasDa(card, c).forEach((p) => { if (cmpFatura(p, atual) >= 0 && !(p.recorrente && cmpFatura(p, atual) > 0)) usado += p.valor; });
   });
   return usado;
 }
@@ -112,6 +121,53 @@ export function comprasComValorDaPlanilha(card, compras, f, valor) {
   if (Math.abs(diff) < 0.005) return resto;
   const pad = (n) => String(n).padStart(2, '0');
   return [...resto, { id, cartao: card.id, fatura: { y: f.y, m: f.m }, data: `${f.y}-${pad(f.m + 1)}-01`, valor: diff, parcelas: 1, titulo: 'Lançado na planilha', categoria: 'outros', obs: '' }];
+}
+
+// Uma data de compra que cai na fatura f (para lançar em faturas passadas ou futuras)
+export function dataNaFatura(card, f) {
+  const pad = (n) => String(n).padStart(2, '0');
+  const fech = Math.min(28, Number(card?.fechamento) || 1);
+  const cands = [];
+  for (let dm = -1; dm <= 0; dm++) {
+    const t = norm(f.y, f.m + dm);
+    [fech, 1, 15, 28].forEach((d) => cands.push(`${t.y}-${pad(t.m + 1)}-${pad(d)}`));
+  }
+  return cands.find((iso) => sameFatura(faturaDaCompra(card, iso), f)) || `${f.y}-${pad(f.m + 1)}-01`;
+}
+
+// ---------- Importação de fatura ----------
+const slug = (s) => s.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+// Junta os lançamentos lidos da fatura às compras do cartão.
+// - Mesma fatura importada de novo não duplica (ids estáveis).
+// - Parcelas: cada fatura traz a sua; "prever" cria as próximas como previsão, trocadas quando a fatura real chegar.
+// - O "Lançado na planilha" daquela fatura sai, porque agora há os dados reais.
+export function importarItens(card, compras, f, itens, { prever = false } = {}) {
+  const novos = [];
+  const vistos = {};
+  itens.forEach((x) => {
+    const base = `${slug(x.desc)}-${Math.round(Math.abs(x.valor) * 100)}`;
+    if (x.parcela) {
+      const id = `parc-${card.id}-${slug(x.desc)}-${x.parcela.n}-${x.parcela.k}`;
+      novos.push({ id, cartao: card.id, fatura: f, data: x.data, valor: x.valor, parcelas: 1, titulo: x.nome || x.desc, descOriginal: x.desc, categoria: x.categoria, obs: `Parcela ${x.parcela.k}/${x.parcela.n}`, importado: true });
+      if (prever) {
+        for (let k = x.parcela.k + 1; k <= x.parcela.n; k++) {
+          novos.push({ id: `parc-${card.id}-${slug(x.desc)}-${x.parcela.n}-${k}`, cartao: card.id, fatura: norm(f.y, f.m + (k - x.parcela.k)), data: x.data, valor: x.valor, parcelas: 1, titulo: x.nome || x.desc, descOriginal: x.desc, categoria: x.categoria, obs: `Parcela ${k}/${x.parcela.n} · prevista`, importado: true, previsao: true });
+        }
+      }
+      return;
+    }
+    vistos[base] = (vistos[base] || 0) + 1;
+    novos.push({ id: `imp-${card.id}-${f.y}-${f.m}-${x.data}-${base}-${vistos[base]}`, cartao: card.id, fatura: f, data: x.data, valor: x.valor, parcelas: 1, titulo: x.nome || x.desc, descOriginal: x.desc, categoria: x.categoria, obs: x.estorno ? 'Estorno/desconto' : '', importado: true });
+  });
+  const ajuste = ajusteId(card, f);
+  // previsões não sobrescrevem um lançamento real que já exista
+  const reais = new Set((compras || []).filter((c) => !c.previsao).map((c) => c.id));
+  const finais = novos.filter((n) => !(n.previsao && reais.has(n.id)));
+  const idsFinais = new Set(finais.map((n) => n.id));
+  // reimportando: o que você já editou (nome, categoria, observação) é mantido
+  const antes = Object.fromEntries((compras || []).map((c) => [c.id, c]));
+  const mesclados = finais.map((n) => { const a = antes[n.id]; return a && a.editado ? { ...n, titulo: a.titulo, categoria: a.categoria, obs: a.obs } : n; });
+  return [...(compras || []).filter((c) => !idsFinais.has(c.id) && c.id !== ajuste), ...mesclados];
 }
 
 export const temCompras = (card, compras) => (compras || []).some((c) => c.cartao === card.id);

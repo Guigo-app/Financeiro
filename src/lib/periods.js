@@ -16,7 +16,10 @@ export const monthKeys = (mes) => [MESES[mes], `${MESES[mes]}.1`, `${MESES[mes]}
 // Valor de um item no mês inteiro (soma mensal + quinzenas), opcionalmente só o confirmado
 export function monthValue({ valores, checks }, anoKey, mes, item, onlyChecked = false) {
   return monthKeys(mes).reduce((acc, k) => {
-    if (onlyChecked && !checks?.[anoKey]?.[k]?.[item]) return acc;
+    const c = checks?.[anoKey]?.[k]?.[item];
+    if (onlyChecked && !c) return acc;
+    // confirmado com valor real diferente do previsto: o check guarda o valor real
+    if (typeof c === 'string') return acc + parseMoney(c);
     return acc + parseMoney(valores?.[anoKey]?.[k]?.[item]);
   }, 0);
 }
