@@ -1,6 +1,6 @@
 // Cartões de crédito: detalhe da fatura, lançamento de compras e cadastro do cartão.
 import { useState } from 'react';
-import { CreditCard, Plus, Pencil, Trash2, Tags, Upload, Check, FileText, LoaderCircle } from 'lucide-react';
+import { CreditCard, Plus, Pencil, Trash2, Tags, Upload, Check, FileText, LoaderCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import { fmtBRL, fmtNum, parseUserMoney, todayISO, isoFromDate, addDays, fmtDataCurta, uid } from '../lib/utils';
 import { catsOf, catOf, parseCat, encodeCat, labelOf, withCatPatch } from '../lib/expenseCats';
 import { importarItens, sameFatura, dataNaFatura, faturaAtual, faturaDaCompra, itensDaFatura, faturaLabel, stepFatura, cmpFatura, limiteUsado, catsPessoais, parcelasDa } from '../lib/cards';
@@ -122,7 +122,7 @@ export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClos
         onSave={(c, aprender) => { onSaveCompra(c, aprender); setCompraSheet(null); const f = c.fatura || faturaDaCompra(cards.find((k) => k.id === c.cartao) || card, c.data); if (c.cartao === card.id) setFat(f); }}
         onDelete={(c) => { onDeleteCompra(c); setCompraSheet(null); }} />}
       {catsOpen && <CategoriesSheet grupo={pseudo} focusId={catsOpen.focus} onSave={onSaveCats} onClose={() => setCatsOpen(null)} />}
-      {importOpen && <ImportSheet cards={cards} cardId={card.id} settings={settings} fatura={fat} onClose={() => setImportOpen(false)}
+      {importOpen && <ImportSheet cards={cards} cardId={card.id} settings={settings} onClose={() => setImportOpen(false)}
         onImport={(r) => { onImport(r); setImportOpen(false); setFat(r.fatura); }} />}
     </Sheet>
   );
@@ -130,7 +130,7 @@ export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClos
 
 // ---------- Lançar / editar compra no cartão ----------
 const PARC = [1, 2, 3, 4, 5, 6, 10, 12];
-function CompraSheet({ compra, fatura, card, cards, settings, onClose, onSave, onDelete, onManageCats, onSaveCats }) {
+export function CompraSheet({ compra, fatura, card, cards, settings, onClose, onSave, onDelete, onManageCats, onSaveCats }) {
   // fatura escolhida à mão (ex.: lançar numa fatura de meses anteriores)
   const fatInicial = compra ? compra.fatura || null : fatura && !sameFatura(fatura, faturaAtual(card)) ? fatura : null;
   const [fatSel, setFatSel] = useState(fatInicial);
@@ -304,69 +304,88 @@ export function CardForm({ card, onCancel, onSave, onDelete }) {
 }
 
 
-// ---------- Importar fatura (PDF ou CSV) ----------
-export function ImportSheet({ cards, cardId, settings, fatura, onClose, onImport }) {
+// ---------- Importar faturas (vários PDFs/CSVs de uma vez; cada um vai para o seu mês) ----------
+export function ImportSheet({ cards, cardId, settings, onClose, onImport }) {
   const [cartao, setCartao] = useState(cardId || cards[0]?.id);
   const [estado, setEstado] = useState('arquivo'); // arquivo | lendo | revisar
   const [erro, setErro] = useState('');
-  const [lido, setLido] = useState(null); // { banco, fatura, totalPagar, totalLancado, nome }
-  const [itens, setItens] = useState([]); // + { incluir, categoria }
-  const [fat, setFat] = useState(fatura || null);
+  const [docs, setDocs] = useState([]); // { id, nome, fatura, totalLancado, totalPagar, itens: [...] }
+  const [aberto, setAberto] = useState(null); // doc aberto na revisão
   const [prever, setPrever] = useState(true);
   const pseudo = catsPessoais(settings);
   const cats = catsOf(pseudo);
   const regras = settings.cartaoRegras || {};
+  const nomesAprendidos = settings.cartaoNomes || {};
   const card = cards.find((c) => c.id === cartao) || cards[0];
 
   const opcoes = [];
   cats.forEach((c) => { opcoes.push({ v: c.id, l: `${c.icone} ${c.nome}` }); (c.subs || []).forEach((s) => opcoes.push({ v: `${c.id}::${s.id}`, l: `\u00a0\u00a0\u00a0${c.nome} › ${s.nome}` })); });
   const valida = (v) => (opcoes.some((o) => o.v === v) ? v : opcoes.some((o) => o.v === v.split('::')[0]) ? v.split('::')[0] : 'outros');
+  const prepara = (list) => list.map((x) => ({ ...x, incluir: true, nome: nomesAprendidos[chaveDesc(x.desc)] || '', categoria: valida(categoriaAuto(x.desc, regras)) }));
 
-  const ler = async (file) => {
-    if (!file) return;
+  const ler = async (files) => {
+    const lista = [...(files || [])];
+    if (!lista.length) return;
     setErro(''); setEstado('lendo');
-    try {
-      const isPdf = /pdf$/i.test(file.type) || /\.pdf$/i.test(file.name);
-      const r = isPdf ? lerFaturaTexto(await linhasDoPdf(file)) : lerFaturaCsv(await file.text());
-      if (r.erro) throw new Error(r.erro);
-      if (!r.itens.length) throw new Error('Não encontrei lançamentos neste arquivo. Ele é a fatura do cartão (PDF do banco ou CSV exportado)?');
-      setLido({ ...r, nome: file.name });
-      if (r.fatura) setFat(r.fatura);
-      const nomes = settings.cartaoNomes || {};
-      setItens(r.itens.map((x) => ({ ...x, incluir: true, nome: nomes[chaveDesc(x.desc)] || '', categoria: valida(categoriaAuto(x.desc, regras)) })));
-      setEstado('revisar');
-    } catch (e) {
-      setErro(e.message || 'Não consegui ler o arquivo.');
-      setEstado('arquivo');
+    const novos = []; const falhas = [];
+    for (const file of lista) {
+      try {
+        const isPdf = /pdf$/i.test(file.type) || /\.pdf$/i.test(file.name);
+        const r = isPdf ? lerFaturaTexto(await linhasDoPdf(file)) : lerFaturaCsv(await file.text());
+        if (r.erro) throw new Error(r.erro);
+        if (!r.itens.length) throw new Error('nenhum lançamento encontrado');
+        if (r.fatura) novos.push({ id: uid(), nome: file.name, fatura: r.fatura, totalLancado: r.totalLancado, totalPagar: r.totalPagar, itens: prepara(r.itens) });
+        else {
+          // CSV sem mês da fatura: separa pelos meses, conforme a data de cada compra e o fechamento do cartão
+          const grupos = {};
+          r.itens.forEach((x) => { const f = faturaDaCompra(card, x.data); const k = `${f.y}-${f.m}`; grupos[k] = grupos[k] || { f, itens: [] }; grupos[k].itens.push(x); });
+          Object.values(grupos).forEach((g) => novos.push({ id: uid(), nome: file.name, fatura: g.f, totalLancado: null, totalPagar: null, itens: prepara(g.itens) }));
+        }
+      } catch (e) {
+        falhas.push(`${file.name}: ${e.message || 'não consegui ler'}`);
+      }
     }
+    // mesma fatura em dois arquivos: fica a última lida
+    const todos = [...docs, ...novos].reduce((acc, d) => { const i = acc.findIndex((x) => sameFatura(x.fatura, d.fatura)); if (i >= 0) acc[i] = d; else acc.push(d); return acc; }, [])
+      .sort((a, b) => cmpFatura(a.fatura, b.fatura));
+    setDocs(todos);
+    if (falhas.length) setErro(`Não importei: ${falhas.join(' · ')}`);
+    setEstado(todos.length ? 'revisar' : 'arquivo');
+    if (todos.length === 1) setAberto(todos[0].id);
   };
 
-  const sel = itens.filter((x) => x.incluir);
-  const soma = sel.reduce((a, x) => a + x.valor, 0);
-  const somaTudo = itens.reduce((a, x) => a + x.valor, 0);
-  const confere = lido?.totalLancado != null && Math.abs(lido.totalLancado - somaTudo) < 0.02;
-  const porCat = {};
-  sel.forEach((x) => { const l = labelOf(pseudo, x.categoria); const k = l.key; porCat[k] = porCat[k] || { ...l.cat, total: 0 }; porCat[k].total += x.valor; });
-  const resumoCats = Object.values(porCat).sort((a, b) => b.total - a.total);
-  const setCat = (i, v) => setItens((list) => {
-    const alvo = chaveDesc(list[i].desc);
-    // mesma loja no resto da lista acompanha a escolha
-    return list.map((x, j) => (j === i || (chaveDesc(x.desc) === alvo && x.categoria === list[i].categoria) ? { ...x, categoria: v } : x));
-  });
+  const setItem = (docId, i, patch, mesmaLoja) => setDocs((ds) => ds.map((d) => {
+    if (mesmaLoja) {
+      // categoria: acompanha a mesma loja em todos os arquivos
+      return { ...d, itens: d.itens.map((x) => (chaveDesc(x.desc) === mesmaLoja.chave && x.categoria === mesmaLoja.de ? { ...x, ...patch } : x)) };
+    }
+    return d.id !== docId ? d : { ...d, itens: d.itens.map((x, j) => (j === i ? { ...x, ...patch } : x)) };
+  }));
+  const moverDoc = (docId, delta) => setDocs((ds) => ds.map((d) => (d.id === docId ? { ...d, fatura: stepFatura(d.fatura, delta) } : d)));
+  const tirarDoc = (docId) => setDocs((ds) => { const n = ds.filter((d) => d.id !== docId); if (!n.length) setEstado('arquivo'); return n; });
+
+  const selecionados = docs.reduce((a, d) => a + d.itens.filter((x) => x.incluir).length, 0);
+  const totalSel = docs.reduce((a, d) => a + d.itens.filter((x) => x.incluir).reduce((s, x) => s + x.valor, 0), 0);
+  const repetida = docs.some((d, i) => docs.findIndex((x) => sameFatura(x.fatura, d.fatura)) !== i);
 
   const importar = () => {
-    if (!fat) return setErro('Escolha a fatura (mês) em que estes lançamentos entram.');
+    if (repetida) return setErro('Dois arquivos estão no mesmo mês. Ajuste o mês de um deles.');
     const aprendidas = { ...regras };
-    const nomes = { ...(settings.cartaoNomes || {}) };
-    sel.forEach((x) => { aprendidas[chaveDesc(x.desc)] = x.categoria; if (x.nome.trim()) nomes[chaveDesc(x.desc)] = x.nome.trim(); });
-    onImport({ cartao: card.id, fatura: fat, compras: importarItens(card, settings.compras, fat, sel, { prever }), regras: aprendidas, nomes, n: sel.length, total: soma });
+    const nomes = { ...nomesAprendidos };
+    let compras = settings.compras || [];
+    docs.forEach((d) => {
+      const sel = d.itens.filter((x) => x.incluir);
+      sel.forEach((x) => { aprendidas[chaveDesc(x.desc)] = x.categoria; if (x.nome.trim()) nomes[chaveDesc(x.desc)] = x.nome.trim(); });
+      compras = importarItens(card, compras, d.fatura, sel.map((x) => ({ ...x, nome: x.nome.trim() })), { prever });
+    });
+    onImport({ cartao: card.id, faturas: docs.map((d) => d.fatura), fatura: docs[docs.length - 1].fatura, compras, regras: aprendidas, nomes, n: selecionados, total: totalSel });
   };
 
   return (
-    <Sheet open onClose={onClose} title="Importar fatura" subtitle={card ? `💳 ${card.nome}` : 'Cartões'} size="lg"
+    <Sheet open onClose={onClose} title="Importar faturas" subtitle={card ? `💳 ${card.nome}` : 'Cartões'} size="lg"
       footer={estado === 'revisar' ? <>
-        <button className="btn btn-ghost mr-auto" onClick={() => { setEstado('arquivo'); setItens([]); setLido(null); }}>Outro arquivo</button>
-        <button className="btn btn-primary" onClick={importar} disabled={!sel.length}><Upload size={16} /> Importar {sel.length} lançamento(s)</button>
+        <label className="btn btn-ghost mr-auto file-btn"><Plus size={16} /> Mais arquivos<input type="file" multiple accept=".pdf,.csv,application/pdf,text/csv" onChange={(e) => { ler(e.target.files); e.target.value = ''; }} /></label>
+        <button className="btn btn-primary" onClick={importar} disabled={!selecionados}><Upload size={16} /> Importar {selecionados} em {docs.length} {docs.length === 1 ? 'mês' : 'meses'}</button>
       </> : <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>}>
       <div className="form">
         {cards.length > 1 && (
@@ -377,54 +396,68 @@ export function ImportSheet({ cards, cardId, settings, fatura, onClose, onImport
           </Field>
         )}
         {estado !== 'revisar' ? (
-          <>
-            <label className={`drop-zone ${estado === 'lendo' ? 'busy' : ''}`}>
-              <input type="file" accept=".pdf,.csv,application/pdf,text/csv" onChange={(e) => ler(e.target.files?.[0])} disabled={estado === 'lendo'} />
-              {estado === 'lendo' ? <LoaderCircle size={28} className="spin" /> : <FileText size={28} />}
-              <strong>{estado === 'lendo' ? 'Lendo a fatura…' : 'Escolher o arquivo da fatura'}</strong>
-              <small>PDF da fatura (Nubank e parecidos) ou CSV exportado do app do banco. O arquivo é lido aqui no aparelho, não vai para nenhum servidor.</small>
-            </label>
-            {erro && <div className="alert alert-error">{erro}</div>}
-          </>
+          <label className={`drop-zone ${estado === 'lendo' ? 'busy' : ''}`}>
+            <input type="file" multiple accept=".pdf,.csv,application/pdf,text/csv" onChange={(e) => { ler(e.target.files); e.target.value = ''; }} disabled={estado === 'lendo'} />
+            {estado === 'lendo' ? <LoaderCircle size={28} className="spin" /> : <FileText size={28} />}
+            <strong>{estado === 'lendo' ? 'Lendo as faturas…' : 'Escolher os arquivos das faturas'}</strong>
+            <small>Pode escolher vários de uma vez: cada fatura vai para o seu mês. PDF (Nubank e parecidos) ou CSV do app do banco. Os arquivos são lidos aqui no aparelho, não vão para nenhum servidor.</small>
+          </label>
         ) : (
           <>
-            <div className="imp-head">
-              <div><small>Arquivo</small><strong>{lido?.nome}</strong></div>
-              <div><small>Lançamentos</small><strong className="num">{fmtBRL(somaTudo)}</strong>{lido?.totalLancado != null && <span className={confere ? 'ok' : 'warn'}>{confere ? '✓ confere com a fatura' : `fatura diz ${fmtBRL(lido.totalLancado)}`}</span>}</div>
-              {lido?.totalPagar != null && <div><small>Total a pagar</small><strong className="num">{fmtBRL(lido.totalPagar)}</strong><span className="muted">já descontados os pagamentos</span></div>}
-            </div>
-            <Field label="Entra na fatura de" hint={lido?.fatura ? 'Lido do vencimento da fatura.' : 'Escolha o mês da fatura.'}>
-              <Stepper wide label={fat ? faturaLabel(fat, true) : 'Escolher'} onPrev={() => setFat(stepFatura(fat || faturaAtual(card), -1))} onNext={() => setFat(stepFatura(fat || faturaAtual(card), 1))} />
-            </Field>
-            {itens.some((x) => x.parcela && x.parcela.k < x.parcela.n) && (
+            {docs.some((d) => d.itens.some((x) => x.parcela && x.parcela.k < x.parcela.n)) && (
               <button type="button" className={`toggle-row ${prever ? 'on' : ''}`} onClick={() => setPrever(!prever)}>
                 <span className="mcheck">{prever && <Check size={14} strokeWidth={3.5} />}</span>
-                <span>Prever as próximas parcelas nas faturas seguintes <small className="muted">(trocadas pelas reais quando importar a próxima fatura)</small></span>
+                <span>Prever as próximas parcelas nas faturas seguintes <small className="muted">(trocadas pelas reais quando a fatura daquele mês for importada)</small></span>
               </button>
             )}
-            <div className="imp-cats">
-              {resumoCats.map((c) => <span key={c.id} style={{ '--c': c.cor }}>{c.icone} {c.nome} <b className="num">{fmtBRL(c.total)}</b></span>)}
+            <div className="imp-docs">
+              {docs.map((d) => {
+                const sel = d.itens.filter((x) => x.incluir);
+                const soma = d.itens.reduce((a, x) => a + x.valor, 0);
+                const confere = d.totalLancado != null && Math.abs(d.totalLancado - soma) < 0.02;
+                const open = aberto === d.id;
+                const dup = docs.filter((x) => sameFatura(x.fatura, d.fatura)).length > 1;
+                return (
+                  <section key={d.id} className={`imp-doc ${open ? 'open' : ''} ${dup ? 'dup' : ''}`}>
+                    <header>
+                      <div className="imp-doc-mes">
+                        <button className="icon-btn sm" onClick={() => moverDoc(d.id, -1)} aria-label="Mês anterior"><ChevronLeft size={16} /></button>
+                        <strong>{faturaLabel(d.fatura, true)}</strong>
+                        <button className="icon-btn sm" onClick={() => moverDoc(d.id, 1)} aria-label="Próximo mês"><ChevronRight size={16} /></button>
+                      </div>
+                      <span className="imp-doc-info">
+                        <small className="muted">{d.nome}</small>
+                        <small>{sel.length} de {d.itens.length} · <b className="num">{fmtBRL(sel.reduce((a, x) => a + x.valor, 0))}</b>{d.totalLancado != null && <span className={confere ? 'ok' : 'warn'}>{confere ? ' · ✓ confere' : ` · fatura diz ${fmtBRL(d.totalLancado)}`}</span>}</small>
+                        {dup && <small className="warn">Outro arquivo está no mesmo mês</small>}
+                      </span>
+                      <button className="btn btn-ghost btn-sm" onClick={() => setAberto(open ? null : d.id)}>{open ? 'Fechar' : 'Revisar'}</button>
+                      <button className="icon-btn sm" onClick={() => tirarDoc(d.id)} aria-label={`Tirar ${d.nome}`} title="Tirar este arquivo"><Trash2 size={15} /></button>
+                    </header>
+                    {open && (
+                      <ul className="imp-list">
+                        {d.itens.map((x, i) => (
+                          <li key={i} className={x.incluir ? '' : 'off'}>
+                            <input type="checkbox" className="cbx" checked={x.incluir} onChange={() => setItem(d.id, i, { incluir: !x.incluir })} aria-label={`Incluir ${x.desc}`} />
+                            <span className="imp-desc">
+                              <input className="imp-name" value={x.nome} placeholder={x.desc} onChange={(e) => setItem(d.id, i, { nome: e.target.value })} aria-label={`Nome para ${x.desc}`} title="Dê um nome para esta compra (ex.: Sofá)" />
+                              <small>{x.nome ? `${x.desc} · ` : ''}{fmtDataCurta(x.data)}{x.parcela ? ` · parcela ${x.parcela.k}/${x.parcela.n}` : ''}{x.estorno ? ' · estorno/desconto' : ''}</small>
+                            </span>
+                            <select className="input input-sm imp-sel" value={x.categoria} onChange={(e) => setItem(d.id, i, { categoria: e.target.value }, { chave: chaveDesc(x.desc), de: x.categoria })} aria-label={`Categoria de ${x.desc}`}>
+                              {opcoes.map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}
+                            </select>
+                            <strong className={`num imp-val ${x.valor < 0 ? 'pos' : ''}`}>{fmtBRL(x.valor)}</strong>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                );
+              })}
             </div>
-            <ul className="imp-list">
-              {itens.map((x, i) => (
-                <li key={i} className={x.incluir ? '' : 'off'}>
-                  <input type="checkbox" className="cbx" checked={x.incluir} onChange={() => setItens((l) => l.map((y, j) => (j === i ? { ...y, incluir: !y.incluir } : y)))} aria-label={`Incluir ${x.desc}`} />
-                  <span className="imp-desc">
-                    <input className="imp-name" value={x.nome} placeholder={x.desc} onChange={(e) => { const v = e.target.value; setItens((l) => l.map((y, j) => (j === i ? { ...y, nome: v } : y))); }} aria-label={`Nome para ${x.desc}`} title="Dê um nome para esta compra (ex.: Sofá)" />
-                    {x.nome && <small className="muted">{x.desc}</small>}
-                    <small>{fmtDataCurta(x.data)}{x.parcela ? ` · parcela ${x.parcela.k}/${x.parcela.n}` : ''}{x.estorno ? ' · estorno/desconto' : ''}</small>
-                  </span>
-                  <select className="input input-sm imp-sel" value={x.categoria} onChange={(e) => setCat(i, e.target.value)} aria-label={`Categoria de ${x.desc}`}>
-                    {opcoes.map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}
-                  </select>
-                  <strong className={`num imp-val ${x.valor < 0 ? 'pos' : ''}`}>{fmtBRL(x.valor)}</strong>
-                </li>
-              ))}
-            </ul>
-            <p className="table-hint">Toque no nome para renomear (ex.: “Sofá”). Nomes e categorias ficam guardados: na próxima fatura, a mesma loja já vem certa. Depois de importar, tudo continua editável no cartão.</p>
-            {erro && <div className="alert alert-error">{erro}</div>}
+            <p className="table-hint">Toque no nome para renomear (ex.: “Sofá”). Ao trocar a categoria de uma loja, as compras da mesma loja acompanham. Nomes e categorias ficam guardados para as próximas faturas e continuam editáveis depois.</p>
           </>
         )}
+        {erro && <div className="alert alert-error">{erro}</div>}
       </div>
     </Sheet>
   );

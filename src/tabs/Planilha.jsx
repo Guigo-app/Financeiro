@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   TrendingUp, TrendingDown, PiggyBank, Plus, MoreHorizontal, ChevronDown, ChevronRight, Check, StickyNote, Pencil, Palette,
   ArrowUp, ArrowDown, Repeat, Trash2, Layers, Ungroup, SquareCheck, FolderPlus, Copy, Download, X, GripVertical, Eraser, Tag,
-  CreditCard, SlidersHorizontal, Target, Maximize2, Minimize2, Paintbrush, Bold, PiggyBank as Reserve, Undo2, Split, Minus, Table2, ChartPie, Upload,
+  CreditCard, SlidersHorizontal, Target, Maximize2, Minimize2, Paintbrush, Bold, PiggyBank as Reserve, Undo2, Split, Minus, Table2, ChartPie, Upload, Search,
 } from 'lucide-react';
 import { useApp } from '../lib/store';
 import { MESES, MESES_LONGOS, parseMoney, parseUserMoney, fmtNum, fmtBRL, clone, fmtDataCurta } from '../lib/utils';
@@ -13,8 +13,9 @@ import { periodsOf, isOnCard, PAGAMENTOS } from '../lib/periods';
 const PINTURAS = ['#FEF08A', '#BBF7D0', '#BFDBFE', '#FBCFE8', '#FED7AA', '#DDD6FE', '#FECACA', '#E2E8F0'];
 import { Sheet, ActionList, Field, Segmented, Stepper, ColorSwatches, Empty } from '../components/ui';
 import { useToast, useConfirm, useLongPress } from '../lib/hooks';
-import { CardSheet, CardForm, ImportSheet } from './Cartoes';
-import { comprasComValorDaPlanilha, catsPessoais, faturaDaCompra, sincronizarFaturas, faturaAtual, periodoDaFatura, limiteUsado, temCompras, faturaLabel, itensDaFatura } from '../lib/cards';
+import { CardSheet, CardForm, ImportSheet, CompraSheet } from './Cartoes';
+import { CategoriesSheet } from './Contas';
+import { comprasComValorDaPlanilha, catsPessoais, sincronizarFaturas, faturaAtual, periodoDaFatura, faturaLabel, itensDaFatura, stepFatura } from '../lib/cards';
 
 const BASE_SECTIONS = [
   { key: 'Rendas', label: 'Rendas', op: 'soma', color: 'var(--inc)', Icon: TrendingUp, sym: '↗', falta: 'A receber', feito: 'confirmado' },
@@ -67,6 +68,13 @@ export default function Planilha() {
   const [aba, setAbaState] = useState(() => { const a = localStorage.getItem('fin_pl_aba'); return a === 'resumo' || a === 'cartoes' ? a : 'planilha'; }); // 'planilha' (Lançamentos) | 'cartoes' | 'resumo'
   const [cardsOpen, setCardsOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  // aba Cartões: filtros e edição direta de compras
+  const [ccMes, setCcMes] = useState(null); // fatura (mês) escolhida; null = a aberta
+  const [ccCard, setCcCard] = useState('');
+  const [ccCat, setCcCat] = useState('');
+  const [ccQ, setCcQ] = useState('');
+  const [compraEdit, setCompraEdit] = useState(null); // { compra?, card, fatura? }
+  const [ccCatsOpen, setCcCatsOpen] = useState(null);
   const [resTab, setResTab] = useState('geral'); // aba do Resumo: 'geral' ou a chave da categoria // lista de cartões (botão 💳 em Despesas)
   const setAba = (a) => { setAbaState(a); try { localStorage.setItem('fin_pl_aba', a); } catch { /* */ } };
   const [tool, setTool] = useState(null); // null | 'pintar'
@@ -189,17 +197,6 @@ export default function Planilha() {
     let acc = 0;
     Object.keys(valores).forEach((ak) => Object.keys(valores[ak] || {}).forEach((pk) => { if (checkedIn(ak, pk, item)) acc += Math.abs(valIn(ak, pk, item)); }));
     return { meta, acc, pct: Math.min(100, Math.round((acc / meta) * 100)) };
-  };
-  const cardInfo = (card) => {
-    let usado = 0;
-    const curY = new Date().getFullYear();
-    const curP = currentPeriodIndex(settings);
-    Object.keys(valores).forEach((ak) => {
-      const y = Number(ak.replace('ano_', ''));
-      if (isNaN(y) || y < curY) return;
-      periods.forEach((p, i) => { if (y === curY && i < curP) return; if (!checkedIn(ak, p.key, card.item)) usado += Math.abs(valIn(ak, p.key, card.item)); });
-    });
-    return { usado, livre: (card.limite || 0) - usado };
   };
 
   // ---------- Escrita ----------
@@ -526,7 +523,7 @@ export default function Planilha() {
       const next = { ...prev.settings, compras: r.compras, cartaoRegras: r.regras, cartaoNomes: r.nomes };
       return { settings: next, valores: sincronizarFaturas(prev.settings, next, prev.valores) };
     });
-    toast(`${r.n} lançamento(s) importado(s) na fatura de ${faturaLabel(r.fatura, true)} · ${fmtBRL(r.total)}.`);
+    toast(`${r.n} lançamento(s) importado(s) em ${r.faturas.length === 1 ? `${faturaLabel(r.fatura, true)}` : `${r.faturas.length} faturas`} · ${fmtBRL(r.total)}.`);
   };
   const saveCartaoCats = (list) => update('settings', (s) => ({ ...s, cartaoCats: list }));
   const faturaNaPlanilha = (card, f) => valIn(`ano_${f.y}`, periodoDaFatura(settings, card, f.m), card.item);
@@ -808,8 +805,15 @@ export default function Planilha() {
             onSave={(c) => { saveCard(c); setNewCard(false); toast(`Cartão ${c.nome} criado. Toque nele para lançar as compras.`); }} />
         </Sheet>
       )}
+      {compraEdit && compraEdit.card && (
+        <CompraSheet compra={compraEdit.compra} fatura={compraEdit.fatura} card={compraEdit.card} cards={settings.cartoes} settings={settings}
+          onClose={() => setCompraEdit(null)} onManageCats={(focus) => setCcCatsOpen({ focus })} onSaveCats={saveCartaoCats}
+          onSave={(c, aprender) => { saveCompra(c, aprender); setCompraEdit(null); }}
+          onDelete={(c) => { deleteCompra(c); setCompraEdit(null); }} />
+      )}
+      {ccCatsOpen && <CategoriesSheet grupo={catsPessoais(settings)} focusId={ccCatsOpen.focus} onSave={saveCartaoCats} onClose={() => setCcCatsOpen(null)} />}
       {importOpen && settings.cartoes.length > 0 && (
-        <ImportSheet cards={settings.cartoes} cardId={settings.cartoes[0].id} settings={settings} onClose={() => setImportOpen(false)} onImport={(r) => { importarFatura(r); setImportOpen(false); }} />
+        <ImportSheet cards={settings.cartoes} cardId={settings.cartoes[0].id} settings={settings} onClose={() => setImportOpen(false)} onImport={(r) => { importarFatura(r); setImportOpen(false); setCcMes(r.fatura); setCcCard(r.cartao); setCcCat(''); }} />
       )}
       {cardOpen && settings.cartoes.some((c) => c.id === cardOpen.id) && (
         <CardSheet key={cardOpen.id} card={settings.cartoes.find((c) => c.id === cardOpen.id)} cards={settings.cartoes} settings={settings} inicio={cardOpen.inicio}
@@ -831,13 +835,22 @@ export default function Planilha() {
   );
   const renderCartoes = () => {
     const compras = settings.compras || [];
-    const abertas = settings.cartoes.reduce((a, c) => a + Math.abs(faturaNaPlanilha(c, faturaAtual(c))), 0);
-    const limiteTotal = settings.cartoes.reduce((a, c) => a + (c.limite || 0), 0);
-    const usadoTotal = settings.cartoes.reduce((a, c) => a + (temCompras(c, compras) ? limiteUsado(c, compras) : cardInfo(c).usado), 0);
-    const ultimos = [...compras].filter((c) => !c.previsao && !c.recorrente && settings.cartoes.some((k) => k.id === c.cartao))
-      .sort((a, b) => (b.data || '').localeCompare(a.data || '')).slice(0, 15);
     const pseudo = catsPessoais(settings);
+    const fatMes = ccMes || (settings.cartoes[0] ? faturaAtual(settings.cartoes[0]) : { y: curYear, m: nowM });
+    const cardsSel = settings.cartoes.filter((c) => !ccCard || c.id === ccCard);
+    // tudo o que entrou nas faturas do mês escolhido (compras, parcelas, assinaturas, importados)
+    const lanc = [];
+    cardsSel.forEach((c) => itensDaFatura(c, compras, fatMes).forEach((x) => lanc.push({ ...x, card: c, l: labelOf(pseudo, x.compra.categoria) })));
+    const totalMes = lanc.reduce((a, x) => a + x.valor, 0);
+    const porCat = {};
+    lanc.forEach((x) => { porCat[x.l.key] = porCat[x.l.key] || { ...x.l.cat, key: x.l.key, total: 0 }; porCat[x.l.key].total += x.valor; });
+    const cats = Object.values(porCat).sort((a, b) => b.total - a.total);
+    const q = ccQ.trim().toLowerCase();
+    const lista = lanc.filter((x) => (!ccCat || x.l.key === ccCat) && (!q || `${x.compra.titulo} ${x.compra.descOriginal || ''} ${x.l.cat.nome} ${x.l.subName} ${x.compra.obs || ''}`.toLowerCase().includes(q)))
+      .sort((a, b) => (b.compra.data || '').localeCompare(a.compra.data || ''));
+    const totalLista = lista.reduce((a, x) => a + x.valor, 0);
     const recorrentes = compras.filter((c) => c.recorrente && settings.cartoes.some((k) => k.id === c.cartao));
+    const totalCard = (c) => itensDaFatura(c, compras, fatMes).reduce((s, x) => s + x.valor, 0);
     return (
       <div className="cards-page">
         {settings.cartoes.length === 0 ? (
@@ -845,35 +858,62 @@ export default function Planilha() {
             action={<button className="btn btn-primary" onClick={() => setNewCard(true)}><Plus size={16} /> Novo cartão</button>} />
         ) : (
           <>
-            <div className="cards-sum">
-              <div><small>Faturas abertas</small><strong className="num">{fmtBRL(abertas)}</strong></div>
-              {limiteTotal > 0 && <div><small>Limite livre</small><strong className="num">{fmtBRL(limiteTotal - usadoTotal)}</strong></div>}
-              {limiteTotal > 0 && <div><small>Limite total</small><strong className="num">{fmtBRL(limiteTotal)}</strong></div>}
+            <div className="cc-toolbar">
+              <Stepper wide label={`Fatura de ${faturaLabel(fatMes, true)}`} onPrev={() => setCcMes(stepFatura(fatMes, -1))} onNext={() => setCcMes(stepFatura(fatMes, 1))} onLabelClick={() => setCcMes(null)} />
               <span className="cards-sum-actions">
-                <button className="btn btn-ghost" onClick={() => setNewCard(true)}><Plus size={16} /> Novo cartão</button>
-                <button className="btn btn-primary" onClick={() => setImportOpen(true)}><Upload size={16} /> Importar fatura</button>
+                <button className="btn btn-ghost" onClick={() => setNewCard(true)}><Plus size={16} /> Cartão</button>
+                <button className="btn btn-ghost" onClick={() => setImportOpen(true)}><Upload size={16} /> Importar fatura</button>
+                <button className="btn btn-primary" onClick={() => setCompraEdit({ card: settings.cartoes.find((c) => c.id === ccCard) || settings.cartoes[0], fatura: fatMes })}><Plus size={16} /> Lançar compra</button>
               </span>
             </div>
-            <div className="cards-grid">
-              {settings.cartoes.map((c) => {
-                const f = faturaAtual(c);
-                const usado = temCompras(c, compras) ? limiteUsado(c, compras) : cardInfo(c).usado;
-                const pct = c.limite ? Math.min(100, Math.round((usado / c.limite) * 100)) : 0;
-                const nItens = itensDaFatura(c, compras, f).length;
-                return (
-                  <button key={c.id} className="credit-card cc-btn cc-big" style={{ '--cc': c.cor || '#8B5CF6' }} onClick={() => setCardOpen({ id: c.id })}>
-                    <div className="cc-top"><CreditCard size={18} /><strong>{c.nome}</strong>{(c.fechamento || c.vencimento) && <small>fecha {c.fechamento || '—'} · vence {c.vencimento || '—'}</small>}</div>
-                    <span className="cc-lbl">Fatura de {faturaLabel(f, true)}</span>
-                    <strong className="cc-val num">{fmtBRL(Math.abs(faturaNaPlanilha(c, f)))}</strong>
-                    <div className="cc-row small"><span>{nItens ? `${nItens} lançamento(s)` : 'Nenhuma compra lançada'}</span><span className="cc-add"><Plus size={12} /> Lançar</span></div>
-                    {c.limite > 0 && <>
-                      <div className="kpi-bar cc-bar"><span style={{ width: `${pct}%` }} /></div>
-                      <div className="cc-row small"><span>Livre {fmtBRL(c.limite - usado)}</span><span>de {fmtBRL(c.limite)}</span></div>
-                    </>}
-                  </button>
-                );
-              })}
+
+            <div className="cc-chips">
+              {settings.cartoes.length > 1 && (
+                <button className={`cc-pick cc-pick-all ${!ccCard ? 'on' : ''}`} style={{ '--cc': 'var(--brand)' }} onClick={() => setCcCard('')}>
+                  <span>Todos os cartões</span><strong className="num">{fmtBRL(settings.cartoes.reduce((a, c) => a + totalCard(c), 0))}</strong>
+                </button>
+              )}
+              {settings.cartoes.map((c) => (
+                <span key={c.id} className={`cc-pick ${ccCard === c.id || settings.cartoes.length === 1 ? 'on' : ''}`} style={{ '--cc': c.cor || '#8B5CF6' }}>
+                  <button className="cc-pick-main" onClick={() => setCcCard(ccCard === c.id ? '' : c.id)}><span><CreditCard size={14} /> {c.nome}</span><strong className="num">{fmtBRL(totalCard(c))}</strong></button>
+                  <button className="cc-pick-gear" onClick={() => setCardOpen({ id: c.id, inicio: fatMes })} title={`Abrir ${c.nome}: fatura, limite e dados do cartão`} aria-label={`Abrir ${c.nome}`}><Pencil size={13} /></button>
+                </span>
+              ))}
             </div>
+
+            {cats.length > 0 && (
+              <div className="chip-scroll">
+                <button className={`chip chip-list ${!ccCat ? 'on' : 'off-soft'}`} style={{ '--c': 'var(--brand)' }} onClick={() => setCcCat('')}>Todas · {fmtBRL(totalMes)}</button>
+                {cats.map((c) => <button key={c.key} className={`chip chip-list ${ccCat === c.key ? 'on' : 'off-soft'}`} style={{ '--c': c.cor }} onClick={() => setCcCat(ccCat === c.key ? '' : c.key)}><span>{c.icone}</span>{c.nome} · {fmtBRL(c.total)}</button>)}
+              </div>
+            )}
+
+            <section className="exp-month">
+              <header className="cc-list-head">
+                <span>{lista.length} lançamento(s){ccCat || q ? ' (filtrado)' : ''} · <b className="num">{fmtBRL(totalLista)}</b></span>
+                <div className="search cc-search"><Search size={15} /><input placeholder="Buscar compra…" value={ccQ} onChange={(e) => setCcQ(e.target.value)} /></div>
+              </header>
+              {lista.length === 0 ? (
+                <p className="muted small pad-y">{lanc.length ? 'Nada com esse filtro.' : `Nenhuma compra na fatura de ${faturaLabel(fatMes, true).toLowerCase()}. Importe a fatura ou lance uma compra.`}</p>
+              ) : (
+                <ul className="exp-list">
+                  {lista.map((x) => (
+                    <li key={`${x.compra.id}-${x.k}`} className="exp-row">
+                      <button className="exp-main" onClick={() => setCompraEdit({ compra: x.compra, card: x.card })}>
+                        <span className="exp-cat" style={{ '--c': x.l.cat.cor }}>{x.l.cat.icone}</span>
+                        <span className="exp-text">
+                          <strong>{x.compra.titulo || x.l.cat.nome}</strong>
+                          <small className="exp-catline" style={{ '--c': x.l.cat.cor }}>{x.l.cat.nome}{x.l.subName ? ` › ${x.l.subName}` : ''}</small>
+                          <small>{settings.cartoes.length > 1 && <span className="cc-chip" style={{ '--cc': x.card.cor || '#8B5CF6' }}>{x.card.nome}</span>} {fmtDataCurta(x.compra.data)}{x.recorrente ? ' · 🔁 mensal' : x.n > 1 ? ` · parcela ${x.k}/${x.n}` : ''}{x.compra.obs ? ` · ${x.compra.obs}` : ''}{x.compra.descOriginal && x.compra.titulo !== x.compra.descOriginal ? ` · ${x.compra.descOriginal}` : ''}</small>
+                        </span>
+                        <span className="exp-amt"><strong className={`num ${x.valor < 0 ? 'pos' : ''}`}>{fmtBRL(x.valor)}</strong>{x.n > 1 && <small className="muted">total {fmtBRL(x.compra.valor)}</small>}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
             {recorrentes.length > 0 && (
               <section className="exp-month">
                 <header><span>🔁 Assinaturas e mensalidades</span><span className="num muted">{fmtBRL(recorrentes.reduce((a, x) => a + Number(x.valor), 0))} por mês</span></header>
@@ -883,7 +923,7 @@ export default function Planilha() {
                     const l = labelOf(pseudo, x.categoria);
                     return (
                       <li key={x.id} className="exp-row">
-                        <button className="exp-main" onClick={() => setCardOpen({ id: card.id })}>
+                        <button className="exp-main" onClick={() => setCompraEdit({ compra: x, card })}>
                           <span className="exp-cat" style={{ '--c': l.cat.cor }}>{l.cat.icone}</span>
                           <span className="exp-text">
                             <strong>{x.titulo || l.cat.nome}</strong>
@@ -898,30 +938,6 @@ export default function Planilha() {
                 </ul>
               </section>
             )}
-            <section className="exp-month">
-              <header><span>Últimos lançamentos</span><span className="muted">todos os cartões</span></header>
-              {ultimos.length === 0 ? <p className="muted small pad-y">Toque num cartão para lançar a primeira compra.</p> : (
-                <ul className="exp-list">
-                  {ultimos.map((x) => {
-                    const card = settings.cartoes.find((k) => k.id === x.cartao);
-                    const l = labelOf(pseudo, x.categoria);
-                    return (
-                      <li key={x.id} className="exp-row">
-                        <button className="exp-main" onClick={() => setCardOpen({ id: card.id, inicio: x.fatura || faturaDaCompra(card, x.data) })}>
-                          <span className="exp-cat" style={{ '--c': l.cat.cor }}>{l.cat.icone}</span>
-                          <span className="exp-text">
-                            <strong>{x.titulo || l.cat.nome}</strong>
-                            <small className="exp-catline" style={{ '--c': l.cat.cor }}>{l.cat.nome}{l.subName ? ` › ${l.subName}` : ''}</small>
-                            <small><span className="cc-chip" style={{ '--cc': card.cor || '#8B5CF6' }}>{card.nome}</span> {fmtDataCurta(x.data)}{x.parcelas > 1 ? ` · ${x.parcelas}×` : ''}</small>
-                          </span>
-                          <span className="exp-amt"><strong className="num">{fmtBRL(x.valor)}</strong></span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </section>
           </>
         )}
       </div>
@@ -1302,34 +1318,34 @@ export default function Planilha() {
                     {!isCol && items.length === 0 && (
                       <tr className="item-row empty-row"><td className="sticky-col"><button className="link-add" onClick={() => setAddItem({ tipo: s.key })}><Plus size={14} /> Adicionar item</button></td><td colSpan={NC + (single ? 0 : 1)} /></tr>
                     )}
-                    {showFalta[s.key] && (
-                      <tr className="falta-row" style={{ '--sec': s.color }}>
-                        <td className="sticky-col">Falta confirmar</td>
-                        {shown.map(({ p }) => <td key={p.key} className="num">{fm(total(p.key, items, 'pendentes'))}</td>)}
-                        <td className="col-total num">{fm(shown.reduce((a, { p }) => a + total(p.key, items, 'pendentes'), 0))}</td>
-                      </tr>
-                    )}
-                    <tr className="total-row prev-row" style={{ '--sec': s.color }} onClick={() => setShowFalta((f) => ({ ...f, [s.key]: !f[s.key] }))} title="Mostrar/ocultar o que falta confirmar">
-                      <td className="sticky-col"><span className="total-label">Previsto {s.label} <ChevronDown size={14} className={showFalta[s.key] ? 'rot' : ''} /></span></td>
-                      {shown.map(({ p }) => <td key={p.key} className="num">{fm(total(p.key, items, 'previsto'))}</td>)}
-                      <td className="col-total num">{fm(shown.reduce((a, { p }) => a + total(p.key, items, 'previsto'), 0))}</td>
-                    </tr>
-                    <tr className="total-row real-row" style={{ '--sec': s.color }}>
-                      <td className="sticky-col"><span className="total-label">Real {s.label} <small>confirmado</small></span></td>
-                      {shown.map(({ p }) => <td key={p.key} className="num">{fm(total(p.key, items, 'validados'))}</td>)}
-                      <td className="col-total num">{fm(shown.reduce((a, { p }) => a + total(p.key, items, 'validados'), 0))}</td>
+                    <tr className="total-row" style={{ '--sec': s.color }} onClick={() => setShowFalta((f) => ({ ...f, [s.key]: !f[s.key] }))} title="Mostrar/ocultar quanto já foi confirmado e quanto falta">
+                      <td className="sticky-col"><span className="total-label">Total {s.label}{quinz ? ' na quinzena' : ''} <ChevronDown size={14} className={showFalta[s.key] ? 'rot' : ''} /></span></td>
+                      {shown.map(({ p }) => <td key={p.key} className="num">{fm(total(p.key, items))}</td>)}
+                      <td className="col-total num">{fm(shown.reduce((a, { p }) => a + total(p.key, items), 0))}</td>
                     </tr>
                     {quinz && NC > 2 && (
                       <tr className="total-row month-row" style={{ '--sec': s.color }}>
-                        <td className="sticky-col"><span className="total-label">No mês <small>previsto · real</small></span></td>
+                        <td className="sticky-col"><span className="total-label">Total {s.label} no mês</span></td>
                         {shownMonths.map((m, k) => {
                           const pks = shown.filter(({ p }) => p.mes === blockStart + k).map(({ p }) => p.key);
-                          const pv = pks.reduce((a, pk) => a + total(pk, items, 'previsto'), 0);
-                          const rl = pks.reduce((a, pk) => a + total(pk, items, 'validados'), 0);
-                          return <td key={m} colSpan={2} className="num month-cell"><span>{fm(pv)}</span><b>{fm(rl)}</b></td>;
+                          return <td key={m} colSpan={2} className="num month-cell">{fm(pks.reduce((a, pk) => a + total(pk, items), 0))}</td>;
                         })}
-                        <td className="col-total num" />
+                        <td className="col-total num">{fm(shown.reduce((a, { p }) => a + total(p.key, items), 0))}</td>
                       </tr>
+                    )}
+                    {showFalta[s.key] && (
+                      <>
+                        <tr className="falta-row ok-row" style={{ '--sec': s.color }}>
+                          <td className="sticky-col">Já confirmado</td>
+                          {shown.map(({ p }) => <td key={p.key} className="num">{fm(total(p.key, items, 'validados'))}</td>)}
+                          <td className="col-total num">{fm(shown.reduce((a, { p }) => a + total(p.key, items, 'validados'), 0))}</td>
+                        </tr>
+                        <tr className="falta-row" style={{ '--sec': s.color }}>
+                          <td className="sticky-col">Falta confirmar</td>
+                          {shown.map(({ p }) => <td key={p.key} className="num">{fm(total(p.key, items, 'pendentes'))}</td>)}
+                          <td className="col-total num">{fm(shown.reduce((a, { p }) => a + total(p.key, items, 'pendentes'), 0))}</td>
+                        </tr>
+                      </>
                     )}
                     <tr className="gap-row"><td className="sticky-col" /><td colSpan={NC + (single ? 0 : 1)} /></tr>
                   </Fragment>

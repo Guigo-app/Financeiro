@@ -1509,3 +1509,51 @@ body { font-weight: 500; }
 .month-cell span { font-size: .9em; }
 .res-ico { font-size: 14px; width: 18px; text-align: center; flex-shrink: 0; }
 .res-cc { display: inline-flex; align-items: center; color: var(--muted); margin-left: 2px; }
+.total-row.month-row td { font-weight: 900; color: var(--sec); background: color-mix(in srgb, var(--sec) 6%, var(--surface)); }
+.total-row.month-row td.month-cell { text-align: center; }
+.falta-row.ok-row td { color: var(--pos); }
+
+/* ============ Aba Cartões: lançamentos do mês ============ */
+.cc-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cc-toolbar .stepper { min-width: 260px; }
+.cc-chips { display: flex; gap: 10px; flex-wrap: wrap; }
+.cc-pick { display: inline-flex; align-items: stretch; border-radius: 14px; border: 1.5px solid color-mix(in srgb, var(--cc) 35%, var(--line)); background: color-mix(in srgb, var(--cc) 7%, var(--surface)); overflow: hidden; }
+.cc-pick.on { background: linear-gradient(135deg, var(--cc), color-mix(in srgb, var(--cc) 60%, #000)); border-color: transparent; color: #fff; }
+button.cc-pick, .cc-pick-main { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 9px 14px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+.cc-pick span { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 800; }
+.cc-pick strong { font-size: 17px; font-weight: 900; }
+.cc-pick-gear { border: 0; border-left: 1px solid color-mix(in srgb, var(--cc) 25%, transparent); background: transparent; color: inherit; padding: 0 12px; cursor: pointer; opacity: .8; }
+.cc-pick.on .cc-pick-gear { border-left-color: rgba(255,255,255,.25); }
+.cc-pick-gear:hover { opacity: 1; background: rgba(0,0,0,.06); }
+.cc-list-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.cc-list-head b { color: var(--text); }
+.cc-search { margin-left: auto; max-width: 260px; height: 36px; }
+@media (max-width: 719px) {
+  .cc-toolbar .stepper { min-width: 0; flex: 1 1 100%; }
+  .cc-search { max-width: none; flex: 1 1 100%; margin-left: 0; }
+  .cc-pick { flex: 1 1 calc(50% - 10px); }
+  .cc-pick-main { flex: 1; }
+}
+@media (max-width: 719px) {
+  .pl-tabs { padding: 0; gap: 3px; }
+  .pl-tabs button { flex: 1 1 0; min-width: 0; padding: 0 6px; font-size: 13px; gap: 5px; }
+  .pl-tabs button svg { width: 14px; height: 14px; flex-shrink: 0; }
+}
+.imp-docs { display: flex; flex-direction: column; gap: 10px; }
+.imp-doc { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); overflow: hidden; }
+.imp-doc.dup { border-color: var(--warn, #F59E0B); }
+.imp-doc > header { display: flex; align-items: center; gap: 10px; padding: 10px 12px; flex-wrap: wrap; }
+.imp-doc.open > header { border-bottom: 1px solid var(--line); background: var(--surface-2); }
+.imp-doc-mes { display: inline-flex; align-items: center; gap: 2px; }
+.imp-doc-mes strong { min-width: 130px; text-align: center; font-size: 15px; font-weight: 900; color: var(--brand-text); }
+.imp-doc-info { flex: 1; min-width: 160px; display: flex; flex-direction: column; }
+.imp-doc-info small { font-size: 12px; }
+.imp-doc-info .ok { color: var(--pos); font-weight: 700; } .imp-doc-info .warn, .imp-doc .warn { color: var(--warn, #F59E0B); font-weight: 700; }
+.imp-doc .imp-list { border: 0; border-radius: 0; max-height: 50vh; }
+.imp-name { border: 0; border-bottom: 1px dashed transparent; background: transparent; font: inherit; font-size: 13.5px; font-weight: 700; color: var(--text); padding: 2px 0; width: 100%; min-width: 0; outline: none; }
+.imp-name:hover, .imp-name:focus { border-bottom-color: var(--brand); }
+.imp-name::placeholder { color: var(--text); opacity: .9; }
+.file-btn { position: relative; overflow: hidden; }
+.file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.total-row.month-row td.month-cell { font-weight: 900; color: var(--sec); text-align: center; border-left: 2px solid color-mix(in srgb, var(--sec) 25%, var(--line)); }
+.total-row.month-row { background: color-mix(in srgb, var(--sec) 6%, var(--surface)); }
