@@ -48,8 +48,12 @@ export function lerFaturaTexto(linhas) {
   const comprasM = txt.match(/Total de compras[^\n]*?R\$ ?([\d.]+,\d{2})/i);
   const outrosM = txt.match(/Outros lançamentos\s*R\$ ?([\d.]+,\d{2})/i);
   const banco = /nubank|nu pagamentos/i.test(txt) ? 'Nubank' : '';
+  const limM = txt.match(/Limite total do cart[aã]o de cr[eé]dito:?\s*R\$ ?([\d.]+,\d{2})/i);
+  const abertoM = txt.match(/Saldo em aberto total\s*R\$ ?([\d.]+,\d{2})/i);
 
   const itens = [];
+  const pagamentos = [];
+  const anteriorM = txt.match(/Fatura anterior\s*R\$ ?([\d.]+,\d{2})/i);
   let emPagamentos = false;
   linhas.forEach((l) => {
     if (/^Pagamentos\b/i.test(l)) emPagamentos = true;
@@ -57,10 +61,14 @@ export function lerFaturaTexto(linhas) {
     const m = l.match(RX_TX);
     if (!m) return;
     let desc = m[3].trim();
-    if (emPagamentos || /^Pagamento (em|recebido)/i.test(desc)) return; // pagamentos da fatura não são gastos
     const mes = MES[m[2].toUpperCase()];
     // ano: meses depois do vencimento são do ano anterior (ex.: DEZ numa fatura de JAN)
     const y = venc ? (mes > venc.m ? venc.y - 1 : venc.y) : new Date().getFullYear();
+    if (emPagamentos || /^Pagamento (em|recebido)/i.test(desc)) {
+      // pagamentos feitos no período: guardados à parte (não são gastos)
+      pagamentos.push({ data: `${y}-${pad(mes + 1)}-${pad(Number(m[1]))}`, valor: money(m[5]) });
+      return;
+    }
     let parcela = null;
     const pm = desc.match(/\s*-\s*Parcela (\d+)\/(\d+)$/i);
     if (pm) { parcela = { k: Number(pm[1]), n: Number(pm[2]) }; desc = desc.slice(0, pm.index).trim(); }
@@ -69,8 +77,20 @@ export function lerFaturaTexto(linhas) {
     const neg = !!m[4];
     itens.push({ data: `${y}-${pad(mes + 1)}-${pad(Number(m[1]))}`, desc, valor: (neg ? -1 : 1) * money(m[5]), parcela, antecipada, estorno: neg });
   });
+  // Antecipações: dos pagamentos do período, o que passou do valor da fatura anterior
+  // (o primeiro pagamento que bate com a fatura anterior é o pagamento dela)
+  const anterior = anteriorM ? money(anteriorM[1]) : 0;
+  const pags = [...pagamentos].sort((a, b) => a.data.localeCompare(b.data));
+  let falta = anterior;
+  const exato = pags.findIndex((p) => Math.abs(p.valor - anterior) < 0.005);
+  const antecipados = [];
+  pags.forEach((p, i) => {
+    if (exato >= 0) { if (i !== exato) antecipados.push(p); return; }
+    if (falta > 0.005) { const usa = Math.min(falta, p.valor); falta -= usa; if (p.valor - usa > 0.005) antecipados.push({ ...p, valor: Math.round((p.valor - usa) * 100) / 100 }); return; }
+    antecipados.push(p);
+  });
   return {
-    banco, venc,
+    banco, venc, limite: limM ? money(limM[1]) : null, saldoAbertoTotal: abertoM ? money(abertoM[1]) : null, faturaAnterior: anteriorM ? anterior : null, antecipados,
     fatura: venc ? { y: venc.y, m: venc.m } : null,
     totalPagar: totalM ? money(totalM[1]) : null,
     totalLancado: comprasM || outrosM ? (comprasM ? money(comprasM[1]) : 0) + (outrosM ? money(outrosM[1]) : 0) : null,

@@ -28,7 +28,10 @@ export function parcelasDa(card, compra) {
     const hoje = new Date();
     const lim = compra.ate || { y: hoje.getFullYear() + 1, m: 11 };
     const out = [];
-    for (let f = ini, k = 1; (f.y - lim.y) * 12 + (f.m - lim.m) <= 0 && k <= 120; f = norm(f.y, f.m + 1), k++) out.push({ ...f, k, n: 0, valor: Number(compra.valor) || 0, recorrente: true });
+    const pular = compra.pular || []; // faturas importadas: a cobrança real já veio no arquivo
+    for (let f = ini, k = 1; (f.y - lim.y) * 12 + (f.m - lim.m) <= 0 && k <= 120; f = norm(f.y, f.m + 1), k++) {
+      if (!pular.some((x) => x.y === f.y && x.m === f.m)) out.push({ ...f, k, n: 0, valor: Number(compra.valor) || 0, recorrente: true });
+    }
     return out;
   }
   const n = Math.max(1, Number(compra.parcelas) || 1);
@@ -48,10 +51,11 @@ export const stepFatura = (f, d) => norm(f.y, f.m + d);
 export const cmpFatura = (a, b) => (a.y - b.y) * 12 + (a.m - b.m);
 
 // Lançamentos (parcelas) de uma fatura
+export const isPagamento = (c) => c.tipo === 'pagamento';
 export function itensDaFatura(card, compras, f) {
   const out = [];
   (compras || []).forEach((c) => {
-    if (c.cartao !== card.id) return;
+    if (c.cartao !== card.id || isPagamento(c)) return;
     parcelasDa(card, c).forEach((p) => { if (sameFatura(p, f)) out.push({ compra: c, ...p }); });
   });
   return out.sort((a, b) => (b.compra.data || '').localeCompare(a.compra.data || ''));
@@ -64,15 +68,29 @@ export function periodoDaFatura(settings, card, m) {
 }
 
 // Totais por fatura de um cartão: { 'ano_2026|Dez': 123.45 }
-function totaisDoCartao(settings, card) {
+// Pagamentos antecipados de uma fatura (pagos antes do vencimento, em geral no mês anterior)
+export const pagamentosDaFatura = (card, compras, f) => (compras || []).filter((c) => c.cartao === card.id && isPagamento(c) && c.fatura && sameFatura(c.fatura, f));
+export const periodoDaData = (settings, iso) => {
+  const [, m, d] = iso.split('-').map(Number);
+  return settings?.periodo === 'quinzenal' ? `${MESES[m - 1]}.${d <= 15 ? 1 : 2}` : MESES[m - 1];
+};
+// Na planilha, por padrão entra o que você PAGA em cada mês:
+//   antecipações no mês em que foram pagas + o restante da fatura no vencimento.
+// Com card.planilha === 'compras', entra o total de compras no mês da fatura.
+export function totaisDoCartao(settings, card) {
   const out = {};
+  const add = (k, v) => { out[k] = (out[k] || 0) + v; };
   (settings.compras || []).forEach((c) => {
     if (c.cartao !== card.id) return;
-    parcelasDa(card, c).forEach((p) => {
-      const k = `ano_${p.y}|${periodoDaFatura(settings, card, p.m)}`;
-      out[k] = (out[k] || 0) + p.valor;
-    });
+    if (isPagamento(c)) {
+      if (card.planilha === 'compras') return;
+      add(`ano_${c.fatura.y}|${periodoDaFatura(settings, card, c.fatura.m)}`, -c.valor);
+      add(`ano_${c.data.slice(0, 4)}|${periodoDaData(settings, c.data)}`, c.valor);
+      return;
+    }
+    parcelasDa(card, c).forEach((p) => add(`ano_${p.y}|${periodoDaFatura(settings, card, p.m)}`, p.valor));
   });
+  Object.keys(out).forEach((k) => { if (Math.abs(out[k]) < 0.005) out[k] = 0; });
   return out;
 }
 
@@ -99,25 +117,40 @@ export function sincronizarFaturas(prevSettings, nextSettings, valores) {
   return v;
 }
 
-// Limite comprometido: parcelas da fatura aberta em diante
-export function limiteUsado(card, compras) {
+// Limite comprometido: tudo o que ainda não venceu (fatura fechada a pagar, fatura aberta e parcelas futuras),
+// menos o que já foi pago antes. Assinaturas contam só a cobrança da fatura aberta.
+export function vencimentoDa(card, f) {
+  const d = Math.min(28, Number(card?.vencimento) || 28);
+  return `${f.y}-${String(f.m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+export function limiteUsado(card, compras, hoje = todayISO()) {
   const atual = faturaAtual(card);
+  const emAberto = (f) => vencimentoDa(card, f) >= hoje || cmpFatura(f, atual) >= 0;
   let usado = 0;
   (compras || []).forEach((c) => {
     if (c.cartao !== card.id) return;
-    parcelasDa(card, c).forEach((p) => { if (cmpFatura(p, atual) >= 0 && !(p.recorrente && cmpFatura(p, atual) > 0)) usado += p.valor; });
+    if (isPagamento(c)) { if (c.fatura && emAberto(c.fatura)) usado -= Number(c.valor) || 0; return; }
+    parcelasDa(card, c).forEach((p) => { if (emAberto(p) && !(p.recorrente && cmpFatura(p, atual) > 0)) usado += p.valor; });
   });
-  return usado;
+  return Math.max(0, Math.round(usado * 100) / 100);
+}
+export function situacaoLimite(card, compras) {
+  const usado = limiteUsado(card, compras);
+  const limite = Number(card.limite) || 0;
+  const pct = limite ? Math.round((usado / limite) * 100) : 0;
+  return { usado, limite, livre: limite - usado, pct, nivel: !limite ? '' : pct >= 100 ? 'estourado' : pct >= 80 ? 'alto' : pct >= 60 ? 'medio' : 'ok' };
 }
 
 // Valor digitado na célula da fatura → vira um lançamento "Outros" naquela fatura.
 // O lançamento é o que falta para a fatura dar o valor digitado.
 export const ajusteId = (card, f) => `pl-${card.id}-${f.y}-${f.m}`;
-export function comprasComValorDaPlanilha(card, compras, f, valor) {
+// "atual" = o que a célula mostra hoje: o ajuste soma só a diferença (funciona também com pagamentos antecipados)
+export function comprasComValorDaPlanilha(card, compras, f, valor, atual) {
   const id = ajusteId(card, f);
   const resto = (compras || []).filter((c) => c.id !== id);
+  const velho = (compras || []).find((c) => c.id === id);
   const outros = itensDaFatura(card, resto, f).reduce((a, x) => a + x.valor, 0);
-  const diff = Math.round((valor - outros) * 100) / 100;
+  const diff = atual === undefined ? Math.round((valor - outros) * 100) / 100 : Math.round(((velho ? Number(velho.valor) : 0) + valor - atual) * 100) / 100;
   if (Math.abs(diff) < 0.005) return resto;
   const pad = (n) => String(n).padStart(2, '0');
   return [...resto, { id, cartao: card.id, fatura: { y: f.y, m: f.m }, data: `${f.y}-${pad(f.m + 1)}-01`, valor: diff, parcelas: 1, titulo: 'Lançado na planilha', categoria: 'outros', obs: '' }];
@@ -141,8 +174,9 @@ const slug = (s) => s.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-')
 // - Mesma fatura importada de novo não duplica (ids estáveis).
 // - Parcelas: cada fatura traz a sua; "prever" cria as próximas como previsão, trocadas quando a fatura real chegar.
 // - O "Lançado na planilha" daquela fatura sai, porque agora há os dados reais.
-export function importarItens(card, compras, f, itens, { prever = false } = {}) {
+export function importarItens(card, compras, f, itens, { prever = false, pagamentos = [] } = {}) {
   const novos = [];
+  pagamentos.forEach((pg, i) => novos.push({ id: `pag-${card.id}-${f.y}-${f.m}-${pg.data}-${Math.round(pg.valor * 100)}-${i}`, cartao: card.id, tipo: 'pagamento', fatura: f, data: pg.data, valor: pg.valor, titulo: 'Pagamento antecipado', importado: true }));
   const vistos = {};
   itens.forEach((x) => {
     const base = `${slug(x.desc)}-${Math.round(Math.abs(x.valor) * 100)}`;
@@ -167,7 +201,13 @@ export function importarItens(card, compras, f, itens, { prever = false } = {}) 
   // reimportando: o que você já editou (nome, categoria, observação) é mantido
   const antes = Object.fromEntries((compras || []).map((c) => [c.id, c]));
   const mesclados = finais.map((n) => { const a = antes[n.id]; return a && a.editado ? { ...n, titulo: a.titulo, categoria: a.categoria, obs: a.obs } : n; });
-  return [...(compras || []).filter((c) => !idsFinais.has(c.id) && c.id !== ajuste), ...mesclados];
+  // pagamentos antecipados da fatura: os lidos agora substituem os anteriores
+  const tirarPag = (c) => isPagamento(c) && c.cartao === card.id && c.fatura && sameFatura(c.fatura, f) && pagamentos.length;
+  // a fatura real substitui, naquele mês: previsões de parcela e assinaturas lançadas à mão (evita duplicidade)
+  const previsaoVelha = (c) => c.previsao && c.cartao === card.id && c.fatura && sameFatura(c.fatura, f);
+  const resto = (compras || []).filter((c) => !idsFinais.has(c.id) && c.id !== ajuste && !tirarPag(c) && !previsaoVelha(c))
+    .map((c) => (c.recorrente && c.cartao === card.id && !(c.pular || []).some((x) => sameFatura(x, f)) ? { ...c, pular: [...(c.pular || []), { y: f.y, m: f.m }] } : c));
+  return [...resto, ...mesclados];
 }
 
 export const temCompras = (card, compras) => (compras || []).some((c) => c.cartao === card.id);

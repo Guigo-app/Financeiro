@@ -1557,3 +1557,69 @@ button.cc-pick, .cc-pick-main { display: flex; flex-direction: column; align-ite
 .file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .total-row.month-row td.month-cell { font-weight: 900; color: var(--sec); text-align: center; border-left: 2px solid color-mix(in srgb, var(--sec) 25%, var(--line)); }
 .total-row.month-row { background: color-mix(in srgb, var(--sec) 6%, var(--surface)); }
+
+/* Confirmado em cima, previsto embaixo em cinza */
+.cell.has-prev .cell-input { padding-bottom: 13px; }
+.cell.has-prev .teto-flag { bottom: 5px; font-size: 10.5px; font-weight: 700; color: var(--muted); opacity: .9; }
+.ptable.compact .cell.has-prev .cell-input { padding-bottom: 11px; }
+.ptable.compact .cell.has-prev .teto-flag { font-size: 9px; bottom: 3px; }
+
+/* ============ Cartões: fatura do mês (compras, estornos, antecipado, vencimento) ============ */
+.cc-fatura { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 10px; }
+.cc-fatura > div { flex: 1 1 120px; display: flex; flex-direction: column; padding: 6px 10px; border-radius: 10px; background: var(--surface-2); min-width: 0; }
+.cc-fatura small { font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.cc-fatura strong { font-size: 15px; font-weight: 900; white-space: nowrap; }
+.cc-fatura .pos { color: var(--pos); }
+.cc-fatura .cc-fatura-final { background: var(--brand-softer); border: 1px solid color-mix(in srgb, var(--brand) 30%, var(--line)); }
+.cc-fatura .cc-fatura-final strong { color: var(--brand-text); }
+.cc-pag-add { align-self: center; }
+.cc-pags { flex: 1 1 100%; list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.cc-pags button { display: inline-flex; gap: 8px; align-items: center; border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
+.cc-pags b { color: var(--pos); }
+
+/* ============ Cartões no celular: nada cortado ============ */
+@media (max-width: 719px) {
+  .cc-toolbar { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+  .cc-toolbar .stepper { width: 100%; }
+  .cc-toolbar .cards-sum-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
+  .cc-toolbar .cards-sum-actions .btn-primary { grid-column: 1 / -1; }
+  .cc-chips { display: grid !important; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .cc-chips .cc-pick { min-width: 0; width: 100%; }
+  .cc-pick-main { min-width: 0; }
+  .cc-pick-main strong { white-space: nowrap; }
+  .cards-page .exp-row .exp-main { align-items: flex-start; }
+  .cards-page .exp-text { min-width: 0; }
+  .cards-page .exp-text small { white-space: normal; overflow-wrap: anywhere; }
+  .cards-page .exp-amt { flex-shrink: 0; }
+  .cc-list-head { flex-wrap: wrap; gap: 8px; }
+  .cc-list-head .cc-search { flex: 1 1 100%; }
+  .cc-fatura > div { flex: 1 1 calc(50% - 8px); }
+  .cc-fatura .cc-fatura-final { flex-basis: 100%; }
+  .cc-pag-add { flex: 1 1 100%; }
+}
+.cc-chips .cc-pick-main { flex: 1; }
+
+/* ============ Limites dos cartões ============ */
+.cc-lim { display: flex !important; flex-direction: column; align-items: stretch !important; gap: 3px !important; width: 100%; margin-top: 4px; }
+.cc-lim i { display: block; height: 5px; border-radius: 5px; background: color-mix(in srgb, currentColor 22%, transparent); overflow: hidden; }
+.cc-lim i b { display: block; height: 100%; border-radius: 5px; background: currentColor; }
+.cc-lim em { font-style: normal; font-size: 11px; font-weight: 700; opacity: .9; }
+.cc-pick:not(.on) .cc-lim i b { background: var(--cc); }
+.cc-lim.lim-alto em, .cc-pick:not(.on) .cc-lim.lim-alto i b { color: #F59E0B; background-color: currentColor; }
+.cc-lim.lim-estourado em { color: #EF4444; font-weight: 900; }
+.cc-pick.on .cc-lim.lim-alto em, .cc-pick.on .cc-lim.lim-estourado em { color: #fff; }
+.cc-pick.on .cc-lim.lim-alto, .cc-pick.on .cc-lim.lim-estourado { background: rgba(0,0,0,.18); border-radius: 6px; padding: 3px 5px; }
+.cc-limites { display: flex; flex-direction: column; gap: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+.cc-limites.alerta { border-color: #F59E0B; background: color-mix(in srgb, #F59E0B 6%, var(--surface)); }
+.cc-limites-top { display: flex; gap: 18px; flex-wrap: wrap; }
+.cc-limites-top span { display: flex; flex-direction: column; }
+.cc-limites-top small { font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.cc-limites-top strong { font-size: 16px; font-weight: 900; }
+.cc-limbar { display: block; height: 8px; border-radius: 8px; background: var(--line); overflow: hidden; }
+.cc-limbar b { display: block; height: 100%; background: var(--brand); border-radius: 8px; }
+.cc-limites.alerta .cc-limbar b { background: #F59E0B; }
+.cc-alerta { font-size: 12.5px; font-weight: 800; color: #B45309; }
+:root[data-theme='dark'] .cc-alerta { color: #FBBF24; }
+.cc-limites > small.muted { font-size: 11.5px; }
+.lim-info.lim-alto { border-color: #F59E0B; background: color-mix(in srgb, #F59E0B 8%, var(--surface)); }
+.lim-info.lim-estourado { border-color: #EF4444; background: color-mix(in srgb, #EF4444 8%, var(--surface)); color: #B91C1C; font-weight: 700; }

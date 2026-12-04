@@ -13,9 +13,9 @@ import { periodsOf, isOnCard, PAGAMENTOS } from '../lib/periods';
 const PINTURAS = ['#FEF08A', '#BBF7D0', '#BFDBFE', '#FBCFE8', '#FED7AA', '#DDD6FE', '#FECACA', '#E2E8F0'];
 import { Sheet, ActionList, Field, Segmented, Stepper, ColorSwatches, Empty } from '../components/ui';
 import { useToast, useConfirm, useLongPress } from '../lib/hooks';
-import { CardSheet, CardForm, ImportSheet, CompraSheet } from './Cartoes';
+import { PagamentoSheet, CardSheet, CardForm, ImportSheet, CompraSheet } from './Cartoes';
 import { CategoriesSheet } from './Contas';
-import { comprasComValorDaPlanilha, catsPessoais, sincronizarFaturas, faturaAtual, periodoDaFatura, faturaLabel, itensDaFatura, stepFatura } from '../lib/cards';
+import { periodoDaData, situacaoLimite, totaisDoCartao, pagamentosDaFatura, comprasComValorDaPlanilha, catsPessoais, sincronizarFaturas, faturaAtual, periodoDaFatura, faturaLabel, itensDaFatura, stepFatura } from '../lib/cards';
 
 const BASE_SECTIONS = [
   { key: 'Rendas', label: 'Rendas', op: 'soma', color: 'var(--inc)', Icon: TrendingUp, sym: '↗', falta: 'A receber', feito: 'confirmado' },
@@ -68,6 +68,7 @@ export default function Planilha() {
   const [aba, setAbaState] = useState(() => { const a = localStorage.getItem('fin_pl_aba'); return a === 'resumo' || a === 'cartoes' ? a : 'planilha'; }); // 'planilha' (Lançamentos) | 'cartoes' | 'resumo'
   const [cardsOpen, setCardsOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [pagEdit, setPagEdit] = useState(null); // { card, fatura, pagamento? }
   // aba Cartões: filtros e edição direta de compras
   const [ccMes, setCcMes] = useState(null); // fatura (mês) escolhida; null = a aberta
   const [ccCard, setCcCard] = useState('');
@@ -222,7 +223,8 @@ export default function Planilha() {
     const n = parseUserMoney(text) || 0;
     const alvoPk = periodoDaFatura(settings, card, mes);
     updateMany((prev) => {
-      const next = { ...prev.settings, compras: comprasComValorDaPlanilha(card, prev.settings.compras, f, n) };
+      const atual = totaisDoCartao(prev.settings, card)[`${anoKey}|${alvoPk}`] || 0; // o que a célula mostrava antes de digitar
+      const next = { ...prev.settings, compras: comprasComValorDaPlanilha(card, prev.settings.compras, f, n, atual) };
       const v = sincronizarFaturas(prev.settings, next, prev.valores);
       const y = { ...(v[anoKey] || {}) };
       const tp = { ...(y[alvoPk] || {}) };
@@ -520,8 +522,18 @@ export default function Planilha() {
   };
   const importarFatura = (r) => {
     updateMany((prev) => {
-      const next = { ...prev.settings, compras: r.compras, cartaoRegras: r.regras, cartaoNomes: r.nomes };
-      return { settings: next, valores: sincronizarFaturas(prev.settings, next, prev.valores) };
+      // limite lido do PDF atualiza o cartão
+      const cartoes = r.limiteLido ? prev.settings.cartoes.map((c) => (c.id === r.cartao ? { ...c, limite: r.limiteLido } : c)) : prev.settings.cartoes;
+      const next = { ...prev.settings, cartoes, compras: r.compras, cartaoRegras: r.regras, cartaoNomes: r.nomes };
+      // fatura importada = valor real: a célula da fatura (e dos pagamentos antecipados) já entra com check
+      const card = next.cartoes.find((c) => c.id === r.cartao);
+      const ch = clone(prev.checks || {});
+      const marca = (ak, pk) => { ch[ak] = ch[ak] || {}; ch[ak][pk] = ch[ak][pk] || {}; ch[ak][pk][card.item] = true; };
+      if (card) {
+        r.faturas.forEach((f) => marca(`ano_${f.y}`, periodoDaFatura(next, card, f.m)));
+        (r.compras || []).forEach((c) => { if (c.tipo === 'pagamento' && c.cartao === card.id && c.fatura && r.faturas.some((f) => f.y === c.fatura.y && f.m === c.fatura.m)) marca(`ano_${c.data.slice(0, 4)}`, periodoDaData(next, c.data)); });
+      }
+      return { settings: next, valores: sincronizarFaturas(prev.settings, next, prev.valores), checks: ch };
     });
     toast(`${r.n} lançamento(s) importado(s) em ${r.faturas.length === 1 ? `${faturaLabel(r.fatura, true)}` : `${r.faturas.length} faturas`} · ${fmtBRL(r.total)}.`);
   };
@@ -641,7 +653,8 @@ export default function Planilha() {
 
   const cellProps = (s, item, p, i) => ({
     value: isChecked(p.key, item) ? realRaw(p.key, item) : raw(p.key, item), checked: isChecked(p.key, item),
-    teto: isChecked(p.key, item) && temReal(p.key, item) ? raw(p.key, item) || '0,00' : '', onCommitReal: (t) => commitReal(p.key, item, t), note: nota(p.key, item), tint: itemColors[s.key]?.[item],
+    // confirmado: em cima o valor real, embaixo (cinza) o previsto
+    teto: isChecked(p.key, item) && (temReal(p.key, item) || raw(p.key, item)) ? raw(p.key, item) || '0,00' : '', onCommitReal: (t) => commitReal(p.key, item, t), note: nota(p.key, item), tint: itemColors[s.key]?.[item],
     isNow: ano === curYear && i === curP, sec: s, onCard: !!cardOfItem(item), col: i, item, mes: p.short,
     onChange: (t) => setRaw(p.key, item, t), onCommit: (t) => commitValor(p.key, item, t), onToggle: () => toggleCheck(p.key, item),
     onMenu: () => setCellSheet({ tipo: s.key, item, pIdx: i }),
@@ -661,7 +674,7 @@ export default function Planilha() {
         <span className="real-wrap">
           <input key={v} className={cls} inputMode="decimal" placeholder="0,00" defaultValue={v} aria-label={`${aria} (valor real)`}
             onFocus={(e) => e.target.select()} onBlur={(e) => { if (e.target.value !== v) commitReal(pk, it, e.target.value); }} onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }} />
-          {temReal(pk, it) && <small className="teto-mini">prev. {raw(pk, it) || '0,00'}</small>}
+          {(temReal(pk, it) || raw(pk, it)) && <small className="teto-mini">prev. {raw(pk, it) || '0,00'}</small>}
         </span>
       );
     }
@@ -811,6 +824,11 @@ export default function Planilha() {
           onSave={(c, aprender) => { saveCompra(c, aprender); setCompraEdit(null); }}
           onDelete={(c) => { deleteCompra(c); setCompraEdit(null); }} />
       )}
+      {pagEdit && (
+        <PagamentoSheet card={pagEdit.card} fatura={pagEdit.fatura} pagamento={pagEdit.pagamento} onClose={() => setPagEdit(null)}
+          onSave={(pg) => { const isNew = !(settings.compras || []).some((x) => x.id === pg.id); setCompras((l) => (isNew ? [...l, pg] : l.map((x) => (x.id === pg.id ? pg : x)))); setPagEdit(null); toast('Pagamento registrado.'); }}
+          onDelete={(pg) => { setCompras((l) => l.filter((x) => x.id !== pg.id)); setPagEdit(null); toast('Pagamento excluído.'); }} />
+      )}
       {ccCatsOpen && <CategoriesSheet grupo={catsPessoais(settings)} focusId={ccCatsOpen.focus} onSave={saveCartaoCats} onClose={() => setCcCatsOpen(null)} />}
       {importOpen && settings.cartoes.length > 0 && (
         <ImportSheet cards={settings.cartoes} cardId={settings.cartoes[0].id} settings={settings} onClose={() => setImportOpen(false)} onImport={(r) => { importarFatura(r); setImportOpen(false); setCcMes(r.fatura); setCcCard(r.cartao); setCcCat(''); }} />
@@ -851,6 +869,14 @@ export default function Planilha() {
     const totalLista = lista.reduce((a, x) => a + x.valor, 0);
     const recorrentes = compras.filter((c) => c.recorrente && settings.cartoes.some((k) => k.id === c.cartao));
     const totalCard = (c) => itensDaFatura(c, compras, fatMes).reduce((s, x) => s + x.valor, 0);
+    // Fatura do mês: compras, estornos, o que foi pago antes e o que fica para o vencimento
+    const brutas = lanc.filter((x) => x.valor > 0).reduce((a, x) => a + x.valor, 0);
+    const estornos = lanc.filter((x) => x.valor < 0).reduce((a, x) => a + x.valor, 0);
+    const pags = [];
+    cardsSel.forEach((c) => pagamentosDaFatura(c, compras, fatMes).forEach((pg) => pags.push({ ...pg, card: c })));
+    pags.sort((a, b) => a.data.localeCompare(b.data));
+    const antecipado = pags.reduce((a, x) => a + x.valor, 0);
+    const noVenc = totalMes - antecipado;
     return (
       <div className="cards-page">
         {settings.cartoes.length === 0 ? (
@@ -873,13 +899,63 @@ export default function Planilha() {
                   <span>Todos os cartões</span><strong className="num">{fmtBRL(settings.cartoes.reduce((a, c) => a + totalCard(c), 0))}</strong>
                 </button>
               )}
-              {settings.cartoes.map((c) => (
+              {settings.cartoes.map((c) => {
+                const lim = situacaoLimite(c, compras);
+                return (
                 <span key={c.id} className={`cc-pick ${ccCard === c.id || settings.cartoes.length === 1 ? 'on' : ''}`} style={{ '--cc': c.cor || '#8B5CF6' }}>
-                  <button className="cc-pick-main" onClick={() => setCcCard(ccCard === c.id ? '' : c.id)}><span><CreditCard size={14} /> {c.nome}</span><strong className="num">{fmtBRL(totalCard(c))}</strong></button>
+                  <button className="cc-pick-main" onClick={() => setCcCard(ccCard === c.id ? '' : c.id)}>
+                    <span><CreditCard size={14} /> {c.nome}</span><strong className="num">{fmtBRL(totalCard(c))}</strong>
+                    {lim.limite > 0 ? (
+                      <span className={`cc-lim lim-${lim.nivel}`} title={`Usado ${fmtBRL(lim.usado)} de ${fmtBRL(lim.limite)}`}>
+                        <i><b style={{ width: `${Math.min(100, lim.pct)}%` }} /></i>
+                        <em>{lim.nivel === 'estourado' ? 'Limite estourado' : `Livre ${fmtBRL(lim.livre)}`} · {lim.pct}%</em>
+                      </span>
+                    ) : <span className="cc-lim"><em>Defina o limite no ✎</em></span>}
+                  </button>
                   <button className="cc-pick-gear" onClick={() => setCardOpen({ id: c.id, inicio: fatMes })} title={`Abrir ${c.nome}: fatura, limite e dados do cartão`} aria-label={`Abrir ${c.nome}`}><Pencil size={13} /></button>
                 </span>
-              ))}
+                );
+              })}
             </div>
+
+            {(() => {
+              const ls = settings.cartoes.map((c) => ({ c, ...situacaoLimite(c, compras) })).filter((x) => x.limite > 0);
+              if (!ls.length) return null;
+              const tot = ls.reduce((a, x) => a + x.limite, 0); const us = ls.reduce((a, x) => a + x.usado, 0);
+              const alertas = ls.filter((x) => x.nivel === 'alto' || x.nivel === 'estourado');
+              return (
+                <div className={`cc-limites ${alertas.length ? 'alerta' : ''}`}>
+                  <div className="cc-limites-top">
+                    <span><small>Limite usado</small><strong className="num">{fmtBRL(us)}</strong></span>
+                    <span><small>Livre</small><strong className="num">{fmtBRL(tot - us)}</strong></span>
+                    <span><small>Limite total</small><strong className="num">{fmtBRL(tot)}</strong></span>
+                  </div>
+                  <i className="cc-limbar"><b style={{ width: `${Math.min(100, Math.round((us / tot) * 100))}%` }} /></i>
+                  {alertas.map((x) => <small key={x.c.id} className="cc-alerta">⚠️ {x.c.nome}: {x.nivel === 'estourado' ? `limite estourado (${fmtBRL(x.usado)} de ${fmtBRL(x.limite)})` : `${x.pct}% do limite usado · livre ${fmtBRL(x.livre)}`}</small>)}
+                  <small className="muted">Conta a fatura fechada que ainda não venceu, a aberta e as parcelas futuras, menos o que já foi pago.</small>
+                </div>
+              );
+            })()}
+
+            {(lanc.length > 0 || pags.length > 0) && (
+              <div className="cc-fatura">
+                <div><small>Compras</small><strong className="num">{fmtBRL(brutas)}</strong></div>
+                {estornos < 0 && <div><small>Estornos</small><strong className="num pos">{fmtBRL(estornos)}</strong></div>}
+                <div><small>Total da fatura</small><strong className="num">{fmtBRL(totalMes)}</strong></div>
+                <div><small>Pago antecipado</small><strong className="num pos">{antecipado ? `−${fmtBRL(antecipado)}` : fmtBRL(0)}</strong></div>
+                <div className="cc-fatura-final"><small>No vencimento</small><strong className="num">{fmtBRL(noVenc)}</strong></div>
+                <button className="btn btn-ghost btn-sm cc-pag-add" onClick={() => setPagEdit({ card: settings.cartoes.find((c) => c.id === ccCard) || settings.cartoes[0], fatura: fatMes })}><Plus size={14} /> Pagamento antecipado</button>
+                {pags.length > 0 && (
+                  <ul className="cc-pags">
+                    {pags.map((pg) => (
+                      <li key={pg.id}><button onClick={() => setPagEdit({ card: pg.card, fatura: fatMes, pagamento: pg })}>
+                        <span>💸 {fmtDataCurta(pg.data)}{settings.cartoes.length > 1 ? ` · ${pg.card.nome}` : ''}</span><b className="num">{fmtBRL(pg.valor)}</b>
+                      </button></li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
 
             {cats.length > 0 && (
               <div className="chip-scroll">
@@ -1492,7 +1568,7 @@ function Cell({ value, checked, note, tint, isNow, sec, col, onCard, onChange, o
   if (tint) style['--tint'] = tint;
   if (fmt?.bg) style['--fill'] = fmt.bg;
   return (
-    <td className={`cell ${checked ? 'is-checked' : ''} ${note ? 'has-note' : ''} ${isNow ? 'is-now' : ''} ${fmt?.bg ? 'filled' : ''} ${fmt?.b ? 'bold' : ''}`} style={style} {...lp}>
+    <td className={`cell ${teto ? 'has-prev' : ''} ${checked ? 'is-checked' : ''} ${note ? 'has-note' : ''} ${isNow ? 'is-now' : ''} ${fmt?.bg ? 'filled' : ''} ${fmt?.b ? 'bold' : ''}`} style={style} {...lp}>
       {tool && <button className={`cell-tool tool-${tool}`} onMouseDown={(e) => { e.preventDefault(); onToolDown(); }} onMouseEnter={onToolEnter}
         onTouchStart={(e) => { e.preventDefault(); onToolDown(); }} aria-label={tool === 'pintar' ? `Pintar ${item} em ${mes}` : `Anotar em ${item}, ${mes}`} title={note || undefined} />}
       <button className="cell-check" onClick={onToggle} aria-label={checked ? `Desmarcar ${item} em ${mes}` : `Marcar ${item} em ${mes} como ${sec.feito}`} title={checked ? 'Desmarcar' : `Marcar como ${sec.feito}`}>
