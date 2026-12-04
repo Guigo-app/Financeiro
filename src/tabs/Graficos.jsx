@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, AreaChart, Area, ReferenceLine } from 'recharts';
-import { TrendingUp, TrendingDown, PiggyBank, Wallet, Percent, Table2, ChartColumn } from 'lucide-react';
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+import { TrendingUp, TrendingDown, PiggyBank, Wallet, Table2, ChartColumn } from 'lucide-react';
 import { useApp } from '../lib/store';
 import { MESES, MESES_LONGOS, fmtBRL, fmtBRLCompact } from '../lib/utils';
 import { monthValue, isOnCard } from '../lib/periods';
+import { itensDaFatura, catsPessoais } from '../lib/cards';
+import { labelOf } from '../lib/expenseCats';
 import { Segmented, Stepper, Empty } from '../components/ui';
 
 // Cores da identidade do app: verde = rendas, vermelho = despesas, azul = investimentos
@@ -16,11 +18,9 @@ export default function Graficos() {
   const { data, ano, setAno, isDesktop } = useApp();
   const modo = 'realizado'; // só o que foi confirmado na planilha
   const [periodo, setPeriodo] = useState('ano'); // 'ano' | 's1' | 's2' | índice do mês
-  const [breakdown, setBreakdown] = useState('Gastos');
   const [showTable, setShowTable] = useState(false);
   const dark = document.documentElement.dataset.theme === 'dark';
   const C = dark ? MARKS.dark : MARKS.light;
-  const brand = getComputedStyle(document.documentElement).getPropertyValue('--brand').trim() || '#0EA5E9';
 
   const anoKey = `ano_${ano}`;
   const { categorias, custom_categories: cfgs, valores, checks } = data;
@@ -48,20 +48,53 @@ export default function Graficos() {
   const sum = (key) => meses.reduce((a, m) => a + tot(m, key), 0);
   const rendas = sum('Rendas'), gastos = sum('Gastos'), invest = sum('Investimentos');
   const saldo = meses.reduce((a, m) => a + saldoMes(m), 0);
-  const taxa = rendas > 0 ? Math.round((invest / rendas) * 100) : 0;
 
-  const ranking = useMemo(() => {
-    const items = (categorias[breakdown] || []).map((it) => ({ it, v: meses.reduce((a, m) => a + v(m, it), 0) })).filter((x) => x.v > 0).sort((a, b) => b.v - a.v);
-    const top = items.slice(0, 8);
-    const rest = items.slice(8).reduce((a, x) => a + x.v, 0);
-    if (rest > 0) top.push({ it: `Outros (${items.length - 8})`, v: rest, other: true });
+  // Onde está o dinheiro: itens da planilha; a fatura do cartão é aberta nas categorias e subcategorias das compras
+  // (o valor confirmado do cartão no mês é dividido na proporção do que foi comprado em cada categoria)
+  const rankingDe = (breakdown) => {
+    const st = data.settings || {};
+    const pseudo = catsPessoais(st);
+    const acc = {};
+    const add = (key, base, valor, sub) => {
+      acc[key] = acc[key] || { ...base, v: 0, subs: {} };
+      acc[key].v += valor;
+      if (sub) acc[key].subs[sub] = (acc[key].subs[sub] || 0) + valor;
+    };
+    (categorias[breakdown] || []).forEach((it) => {
+      const card = (st.cartoes || []).find((c) => c.item === it);
+      meses.forEach((mes) => {
+        const val = v(mes, it);
+        if (!val) return;
+        if (card) {
+          const lista = itensDaFatura(card, st.compras, { y: ano, m: MESES.indexOf(mes) });
+          const soma = lista.reduce((a, x) => a + x.valor, 0);
+          if (soma > 0) {
+            lista.forEach((x) => {
+              const l = labelOf(pseudo, x.compra.categoria);
+              add(`n:${l.cat.nome.toLowerCase()}`, { it: l.cat.nome, icone: l.cat.icone, cor: l.cat.cor, cartao: true }, (x.valor / soma) * val, l.subName || x.compra.titulo || '');
+            });
+            return;
+          }
+        }
+        add(`n:${it.toLowerCase()}`, { it }, val);
+      });
+    });
+    const items = Object.values(acc).filter((x) => x.v > 0.005).sort((a, b) => b.v - a.v)
+      .map((x) => ({ ...x, subs: Object.entries(x.subs).filter(([, s]) => s > 0.005).sort((a, b) => b[1] - a[1]) }));
+    const top = items.slice(0, 10);
+    const rest = items.slice(10).reduce((a, x) => a + x.v, 0);
+    if (rest > 0) top.push({ it: `Outros (${items.length - 10})`, v: rest, other: true, subs: [] });
     return top;
-  }, [categorias, breakdown, periodo, data, ano, modo]); // eslint-disable-line react-hooks/exhaustive-deps
-  const rankTotal = ranking.reduce((a, x) => a + x.v, 0);
-  const rankMax = ranking[0]?.v || 1;
+  };
+  // um quadro para cada: Despesas, Rendas, Investimentos (e categorias próprias)
+  const quadros = [
+    { key: 'Rendas', titulo: 'Rendas', cor: C.inc },
+    { key: 'Gastos', titulo: 'Despesas', cor: C.exp },
+    { key: 'Investimentos', titulo: 'Investimentos', cor: C.inv },
+    ...customKeys.map((c) => ({ key: c, titulo: c, cor: cfgs[c]?.cor })),
+  ].map((q) => { const rk = rankingDe(q.key); return { ...q, rk, tot: rk.reduce((a, x) => a + x.v, 0), max: rk[0]?.v || 1 }; });
 
   const hasData = monthly.some((d) => d.Rendas || d.Despesas || d.Investimentos);
-  const breakColor = breakdown === 'Rendas' ? C.inc : breakdown === 'Gastos' ? C.exp : breakdown === 'Investimentos' ? C.inv : cfgs[breakdown]?.cor;
   const periodLabel = periodo === 'ano' ? `${ano}` : periodo === 's1' ? `1º semestre ${ano}` : periodo === 's2' ? `2º semestre ${ano}` : `${MESES_LONGOS[periodo]} ${ano}`;
   const umMes = meses.length === 1;
 
@@ -83,13 +116,13 @@ export default function Graficos() {
         <Empty icon="📊" title={`Nada confirmado em ${periodLabel.toLowerCase()}`} text="Os gráficos mostram só o que foi marcado como confirmado na Planilha." />
       ) : (
         <>
-          <div className="kpis kpis-5">
-            <Stat label="Rendas" value={fmtBRL(rendas)} icon={<TrendingUp size={15} />} color="var(--inc)" />
+          <div className="kpis gr-kpis gr-kpis-4">
+            <Stat label="Rendas" value={fmtBRL(rendas)} icon={<TrendingUp size={15} />} color="var(--inc)" sub="o que entrou" />
             <Stat label="Despesas" value={fmtBRL(gastos)} icon={<TrendingDown size={15} />} color="var(--exp)" sub={rendas > 0 ? `${Math.round((gastos / rendas) * 100)}% das rendas` : null} />
-            <Stat label="Investido" value={fmtBRL(invest)} icon={<PiggyBank size={15} />} color="var(--inv)" />
-            <Stat label="Taxa de investimento" value={`${taxa}%`} Icon={Percent} color="var(--brand-text)" sub="do que entrou" />
+            <Stat label="Investido" value={fmtBRL(invest)} icon={<PiggyBank size={15} />} color="var(--inv)" sub={rendas > 0 ? `${Math.round((invest / rendas) * 100)}% das rendas` : null} />
             <div className={`kpi kpi-saldo ${saldo < 0 ? 'neg' : ''}`}>
-              <span className="kpi-label"><Wallet size={15} /> Saldo · {periodLabel}</span>
+              <span className="kpi-label">Saldo · {periodLabel}</span>
+              <span className="kpi-ico"><Wallet size={15} /></span>
               <strong className="kpi-value">{fmtBRL(saldo)}</strong>
               <span className="kpi-sub">só valores confirmados</span>
             </div>
@@ -126,47 +159,36 @@ export default function Graficos() {
               )}
             </section>
 
-            {!umMes && <section className="chart-card">
-              <header><div><h3>Saldo acumulado</h3><p className="muted small">Quanto sobra somando mês a mês · {periodLabel}</p></div></header>
-              <div className="chart-box chart-box-sm">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={monthly} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-                    <defs>
-                      <linearGradient id="accFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor={brand} stopOpacity={0.25} />
-                        <stop offset="100%" stopColor={brand} stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid vertical={false} stroke={C.grid} />
-                    <XAxis dataKey="mes" axisLine={false} tickLine={false} interval={0} tick={{ fontSize: isDesktop ? 12 : 10, fill: C.axis }} />
-                    <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: C.axis }} tickFormatter={isDesktop ? fmtBRLCompact : (v) => fmtBRLCompact(v).replace(/R\$\s?/, '')} width={isDesktop ? 68 : 44} />
-                    <ReferenceLine y={0} stroke={C.axis} strokeDasharray="4 4" />
-                    <Tooltip formatter={(val) => fmtBRL(val)} contentStyle={tooltipStyle} />
-                    <Area type="monotone" dataKey="Acumulado" stroke={brand} strokeWidth={2} fill="url(#accFill)" dot={{ r: 4, strokeWidth: 2, fill: C.surface }} activeDot={{ r: 6 }} />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            </section>}
 
-            <section className={`chart-card ${umMes ? 'span-2' : ''}`}>
-              <header>
-                <div><h3>Onde está o dinheiro</h3><p className="muted small">{periodLabel}</p></div>
-                <select className="input input-auto input-sm" value={breakdown} onChange={(e) => setBreakdown(e.target.value)} aria-label="Categoria">
-                  <option value="Gastos">Despesas</option><option value="Rendas">Rendas</option><option value="Investimentos">Investimentos</option>
-                  {customKeys.map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </header>
-              {ranking.length === 0 ? <p className="muted small pad-y">Nada lançado nesta categoria no período.</p> : (
-                <ul className="rank">
-                  {ranking.map((r) => (
-                    <li key={r.it}>
-                      <div className="rank-top"><span>{r.it}</span><span className="num">{fmtBRL(r.v)} <small className="muted">{Math.round((r.v / rankTotal) * 100)}%</small></span></div>
-                      <div className="rank-bar"><span style={{ width: `${(r.v / rankMax) * 100}%`, background: r.other ? C.axis : breakColor }} /></div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+            {quadros.filter((q) => q.rk.length || ['Gastos', 'Rendas', 'Investimentos'].includes(q.key)).map((q) => (
+              <section key={q.key} className="chart-card span-2 where-card" style={{ '--qc': q.cor }}>
+                <header>
+                  <div><h3>{q.titulo}</h3><p className="muted small">{periodLabel} · {fmtBRL(q.tot)}</p></div>
+                </header>
+                {q.rk.length === 0 ? <p className="muted small pad-y">Nada confirmado em {q.titulo.toLowerCase()} no período.</p> : (
+                  <ul className="rank">
+                    {q.rk.map((r) => (
+                      <li key={r.it}>
+                        <div className="rank-top"><span>{r.icone && <span className="rank-ico">{r.icone}</span>}{r.it}{r.cartao && <small className="muted rank-cc"> · cartão</small>}</span><span className="num">{fmtBRL(r.v)} <small className="muted">{Math.round((r.v / q.tot) * 100)}%</small></span></div>
+                        <div className="rank-bar"><span style={{ width: `${(r.v / q.max) * 100}%`, background: r.other ? C.axis : r.cor || q.cor }} /></div>
+                        {r.subs.length > 0 && (
+                          <ul className="rank-subs">
+                            {r.subs.slice(0, 8).map(([n, s]) => (
+                              <li key={n}>
+                                <span className="rs-name">{n}</span>
+                                <span className="rs-bar"><b style={{ width: `${(s / r.v) * 100}%`, background: r.cor || q.cor }} /></span>
+                                <span className="num">{fmtBRL(s)} <small className="muted">{Math.round((s / r.v) * 100)}%</small></span>
+                              </li>
+                            ))}
+                            {r.subs.length > 8 && <li className="muted small">+ {r.subs.length - 8} outras</li>}
+                          </ul>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            ))}
           </div>
         </>
       )}
@@ -177,7 +199,8 @@ export default function Graficos() {
 function Stat({ label, value, icon, color, sub }) {
   return (
     <div className="kpi" style={{ '--k': color }}>
-      <span className="kpi-label">{icon} {label}</span>
+      <span className="kpi-label">{label}</span>
+      <span className="kpi-ico">{icon}</span>
       <strong className="kpi-value">{value}</strong>
       {sub && <span className="kpi-sub">{sub}</span>}
     </div>

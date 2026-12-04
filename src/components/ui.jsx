@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ToastCtx, ConfirmCtx } from '../lib/hooks';
 import { useApp } from '../lib/store';
-import { X, ChevronLeft, ChevronRight, Check, ArrowLeft } from 'lucide-react';
-import { PALETA_CORES, LISTA_ICONES, initials, colorFromString } from '../lib/utils';
+import { X, ChevronLeft, ChevronRight, Check, ArrowLeft, Plus, Image as ImageIcon } from 'lucide-react';
+import { PALETA_CORES, LISTA_ICONES, initials, colorFromString, cropSquare } from '../lib/utils';
+import { EMOJI_GRUPOS, primeiroEmoji, isImagemIcone } from '../lib/emojis';
 
 // ---------- Sheet / Modal ----------
 // Bottom-sheet no celular, diálogo centralizado em telas maiores.
@@ -154,18 +155,81 @@ export function ColorSwatches({ value, onChange, allowNone }) {
   );
 }
 
-export function EmojiPicker({ value, onChange, color }) {
+const RECENTES_KEY = 'fin_emoji_recentes';
+const lerRecentes = () => { try { return JSON.parse(localStorage.getItem(RECENTES_KEY)) || []; } catch { return []; } };
+
+// Mostra um ícone que pode ser emoji ou imagem (foto do grupo, por exemplo)
+export function Icone({ v, className = '' }) {
+  if (isImagemIcone(v)) return <img className={`ico-img ${className}`} src={v} alt="" />;
+  return <>{v}</>;
+}
+
+// Escolha de ícone: atalhos + botão "+" com todos os emojis (e foto, se allowImage)
+export function EmojiPicker({ value, onChange, color, allowImage }) {
   const [open, setOpen] = useState(false);
+  const [full, setFull] = useState(false);
+  const [aba, setAba] = useState(EMOJI_GRUPOS[0].id);
+  const [txt, setTxt] = useState('');
+  const [recentes, setRecentes] = useState(lerRecentes);
+  const ref = useRef(null);
+  const fileRef = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    const fora = (e) => { if (ref.current && !ref.current.contains(e.target)) { setOpen(false); setFull(false); } };
+    document.addEventListener('pointerdown', fora);
+    return () => document.removeEventListener('pointerdown', fora);
+  }, [open]);
+  const pick = (ic) => {
+    onChange(ic);
+    setOpen(false); setFull(false); setTxt('');
+    if (!LISTA_ICONES.includes(ic) && !isImagemIcone(ic)) {
+      const r = [ic, ...recentes.filter((x) => x !== ic)].slice(0, 14);
+      setRecentes(r);
+      try { localStorage.setItem(RECENTES_KEY, JSON.stringify(r)); } catch { /* sem armazenamento */ }
+    }
+  };
+  const foto = async (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    try { pick(await cropSquare(f, 160, 0.8)); } catch { /* imagem inválida */ }
+  };
+  const atalhos = [...recentes.filter((x) => !LISTA_ICONES.includes(x)), ...LISTA_ICONES];
+  if (value && !isImagemIcone(value) && !atalhos.includes(value)) atalhos.unshift(value);
+  const grupo = EMOJI_GRUPOS.find((g) => g.id === aba);
   return (
-    <div className="emoji-picker">
-      <button type="button" className="emoji-current" style={{ '--tint': color || 'var(--brand)' }} onClick={() => setOpen((o) => !o)} aria-label="Escolher ícone">{value}</button>
-      {open && (
+    <div className="emoji-picker" ref={ref}>
+      <button type="button" className={`emoji-current ${isImagemIcone(value) ? 'has-img' : ''}`} style={{ '--tint': color || 'var(--brand)' }} onClick={() => { setOpen((o) => !o); setFull(false); }} aria-label="Escolher ícone"><Icone v={value} /></button>
+      {open && !full && (
         <div className="emoji-grid">
-          {LISTA_ICONES.map((ic) => (
-            <button type="button" key={ic} className={value === ic ? 'on' : ''} onClick={() => { onChange(ic); setOpen(false); }}>{ic}</button>
+          {allowImage && <button type="button" className="emoji-foto" onClick={() => fileRef.current?.click()} title="Usar uma foto" aria-label="Usar uma foto"><ImageIcon size={20} /></button>}
+          {atalhos.slice(0, allowImage ? 33 : 34).map((ic) => (
+            <button type="button" key={ic} className={value === ic ? 'on' : ''} onClick={() => pick(ic)}>{ic}</button>
           ))}
+          <button type="button" className="emoji-mais" onClick={() => setFull(true)} title="Mais emojis" aria-label="Mais emojis"><Plus size={20} strokeWidth={2.6} /></button>
         </div>
       )}
+      {open && full && (
+        <div className="emoji-full">
+          <div className="emoji-full-top">
+            <button type="button" className="icon-btn sm" onClick={() => setFull(false)} aria-label="Voltar"><ArrowLeft size={16} /></button>
+            <input className="input input-sm" placeholder="Digite ou cole um emoji" value={txt} onChange={(e) => setTxt(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && primeiroEmoji(txt)) { e.preventDefault(); pick(primeiroEmoji(txt)); } }} />
+            <button type="button" className="btn btn-primary btn-sm" disabled={!primeiroEmoji(txt)} onClick={() => pick(primeiroEmoji(txt))}>Usar {primeiroEmoji(txt)}</button>
+          </div>
+          <div className="emoji-tabs">
+            {allowImage && <button type="button" onClick={() => fileRef.current?.click()} title="Usar uma foto"><ImageIcon size={17} /></button>}
+            {EMOJI_GRUPOS.map((g) => <button type="button" key={g.id} className={aba === g.id ? 'on' : ''} onClick={() => setAba(g.id)} title={g.nome}>{g.ico}</button>)}
+          </div>
+          <div className="emoji-full-list">
+            <small className="muted">{grupo.nome}</small>
+            <div className="emoji-full-grid">
+              {grupo.list.map((ic) => <button type="button" key={ic} className={value === ic ? 'on' : ''} onClick={() => pick(ic)}>{ic}</button>)}
+            </div>
+          </div>
+        </div>
+      )}
+      {allowImage && <input ref={fileRef} type="file" accept="image/*" hidden onChange={foto} />}
     </div>
   );
 }

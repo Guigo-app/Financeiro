@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Search, Images, Paperclip, FileText, Download, Plus, MapPin, Clock, Repeat, Link as LinkIcon, Pencil, Trash2, Copy, Crown, ImagePlus, X, ChevronLeft, ChevronRight, ArrowLeft, Users, Lock, ExternalLink, CalendarDays, LoaderCircle } from 'lucide-react';
+import { Search, Images, Paperclip, FileText, Download, Plus, MapPin, Clock, Repeat, Link as LinkIcon, Pencil, Trash2, Copy, Crown, ImagePlus, X, ChevronLeft, ChevronRight, ArrowLeft, Users, Lock, ExternalLink, CalendarDays, LoaderCircle, FolderPlus } from 'lucide-react';
 import { useApp } from '../lib/store';
 import { attachInfo, fmtSize, openAttachment, downloadAttachment, blobUrlFor, readAsDataURL } from '../lib/attachments';
 import { supabase } from '../lib/supabase';
@@ -39,8 +39,8 @@ export default function Eventos() {
   const [openList, setOpenList] = useState(null);
   const [special, setSpecial] = useState(null); // 'busca' | 'fotos'
   const [form, setForm] = useState(null);
-  const [quick, setQuick] = useState(null); // { date, time }
   const [viewing, setViewing] = useState(null);
+  const [formBack, setFormBack] = useState(null); // evento aberto antes de editar: volta para ele ao cancelar
   const [listSheet, setListSheet] = useState(null);
 
   const visibleEvents = useMemo(() => allEvents.filter((ev) => !hidden.includes(evListKey(ev))), [allEvents, hidden]);
@@ -86,7 +86,15 @@ export default function Eventos() {
     return data.categorias_eventos[0]?.nome || 'Geral';
   };
   const nextHour = () => `${pad2(Math.min(23, new Date().getHours() + 1))}:00`;
-  const quickAdd = (date, time) => setQuick({ date: date || (mode === 'agenda' || mode === 'listas' ? todayISO() : selDay), time: time ?? (timeMode ? nextHour() : '') });
+  // novo evento: abre direto o formulário completo
+  const quickAdd = (date, time) => {
+    setFormBack(null);
+    const d = date || (mode === 'agenda' || mode === 'listas' ? todayISO() : selDay);
+    const t = time ?? (timeMode ? nextHour() : '');
+    const cat = defaultList();
+    const color = data.categorias_eventos.find((c) => c.nome === cat)?.color || '#3B82F6';
+    setForm({ ...emptyEvent(cat, d), color, startTime: t, endTime: t ? `${pad2(Math.min(23, Number(t.slice(0, 2)) + 1))}:${t.slice(3, 5)}` : '' });
+  };
   const openEv = (ev, occStart) => setViewing({ ev, occStart });
 
   const listOfEv = (ev) => allLists.find((l) => listKey(l.owner, l.originalName) === evListKey(ev));
@@ -94,7 +102,7 @@ export default function Eventos() {
   const sharedLists = allLists.filter((l) => !l.mine);
 
   const stepLabel = () => {
-    if (openList || mode === 'mes' || mode === 'agenda') return `${MESES_LONGOS[m]} ${y}`;
+    if (openList || mode === 'mes' || mode === 'agenda') return isDesktop ? `${MESES_LONGOS[m]} ${y}` : `${MESES_LONGOS[m].slice(0, 3)}/${String(y).slice(2)}`;
     if (mode === 'dia') {
       const d = dateFromISO(selDay);
       return `${relDia(selDay) ? relDia(selDay) + ', ' : `${DIAS_SEMANA[d.getDay()].toLowerCase()}, `}${d.getDate()} ${MESES_CURTOS[d.getMonth()]}`;
@@ -130,6 +138,7 @@ export default function Eventos() {
     const t = todayISO();
     return (
       <div className="cal-wrap">
+        {isDesktop && <h2 className="cal-title">{['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'][m]} <span>{y}</span></h2>}
         <div className="cal" {...swipe}>
           {DIAS_SEMANA.map((d) => <div key={d} className="cal-dow">{isDesktop ? d : d[0]}</div>)}
           {Array.from({ length: first }).map((_, i) => <div key={`e${i}`} className="cal-cell blank" />)}
@@ -203,28 +212,26 @@ export default function Eventos() {
             { value: 'cal', label: 'Calendário' }, { value: 'listas', label: 'Listas' },
           ]} />
         )}
-        <div className="toolbar-end">
-          {!special && <>
-            <button className="btn btn-ghost ev-tool" onClick={() => setSpecial('busca')} title="Buscar eventos"><Search size={17} /><span>Buscar</span></button>
-            <button className="btn btn-ghost ev-tool" onClick={() => setSpecial('fotos')} title="Fotos e arquivos dos eventos"><Images size={17} /><span>Mídias</span></button>
-          </>}
-          {currentList?.mine && <button className="icon-btn icon-btn-outline" onClick={() => setListSheet({ list: currentList })} aria-label="Editar lista"><Pencil size={16} /></button>}
-          {mode === 'listas' && !openList && <button className="btn btn-ghost" onClick={() => setListSheet({})}><Plus size={16} /> Lista</button>}
-          <button className="btn btn-primary hide-sm" onClick={() => quickAdd()}><Plus size={16} /> Evento</button>
-        </div>
-      {!special && (mode !== 'listas' || openList) && (
-        <div className="toolbar toolbar-sub">
+        {!special && (mode !== 'listas' || openList) && <>
           {isCal && !openList && (
             <Segmented value={mode} onChange={(v) => { localStorage.setItem('fin_ev_cal', v); setMode(v); }} options={[
               { value: 'mes', label: 'Mês' }, { value: 'agenda', label: 'Agenda' },
             ]} />
           )}
-          <div className="step-group">
-            <button className="btn btn-ghost btn-today" onClick={goToday}>Hoje</button>
+          <div className="bar-nav">
             <Stepper wide label={stepLabel()} onPrev={() => step(-1)} onNext={() => step(1)} onLabelClick={goToday} />
+            <button className="btn btn-ghost bar-today" onClick={goToday}>Hoje</button>
           </div>
+        </>}
+        <div className="toolbar-end">
+          {!special && <>
+            <button className="icon-btn icon-btn-outline" onClick={() => setSpecial('busca')} title="Buscar eventos" aria-label="Buscar eventos"><Search size={17} /></button>
+            <button className="icon-btn icon-btn-outline" onClick={() => setSpecial('fotos')} title="Fotos e arquivos dos eventos" aria-label="Mídias dos eventos"><Images size={17} /></button>
+          </>}
+          {currentList?.mine && <button className="icon-btn icon-btn-outline" onClick={() => setListSheet({ list: currentList })} aria-label="Editar lista" title="Editar lista"><Pencil size={16} /></button>}
+          {mode === 'listas' && !openList && <button className="icon-btn icon-btn-outline" onClick={() => setListSheet({})} title="Nova lista" aria-label="Nova lista"><FolderPlus size={17} /></button>}
+          <button className="btn btn-primary hide-sm" onClick={() => quickAdd()} title="Novo evento"><Plus size={16} /><span className="bar-lbl">Evento</span></button>
         </div>
-      )}
       </div>
 
       {!special && filterChips}
@@ -260,11 +267,10 @@ export default function Eventos() {
 
       <button className="fab show-sm" onClick={() => quickAdd()} aria-label="Novo evento"><Plus size={26} /></button>
 
-      {quick && <QuickEvent {...quick} defaultList={defaultList()} onClose={() => setQuick(null)} onMore={(draft) => { setQuick(null); setForm(draft); }} />}
-      {form && <EventForm initial={form} onClose={() => setForm(null)} />}
+      {form && <EventForm initial={form} onClose={(saved) => { setForm(null); if (saved !== true && formBack) setViewing(formBack); setFormBack(null); }} />}
       {viewing && <EventView ev={viewing.ev} occStart={viewing.occStart} list={listOfEv(viewing.ev)} onClose={() => setViewing(null)}
-        onEdit={() => { setForm(viewing.ev); setViewing(null); }}
-        onDuplicate={() => { setForm({ ...viewing.ev, id: '', nome: `${viewing.ev.nome} (cópia)` }); setViewing(null); }} />}
+        onEdit={() => { setFormBack(viewing); setForm(viewing.ev); setViewing(null); }}
+        onDuplicate={() => { setFormBack(viewing); setForm({ ...viewing.ev, id: '', nome: `${viewing.ev.nome} (cópia)` }); setViewing(null); }} />}
       {listSheet && <ListSheet list={listSheet.list} onClose={() => setListSheet(null)} onDeleted={() => { setListSheet(null); setOpenList(null); }} />}
     </div>
   );
@@ -385,63 +391,6 @@ function TimeGrid({ days, byDay, onSlot, onOpen, onDayClick, swipe }) {
 }
 
 // ---------- Criação rápida (título + horário), com "Mais opções" para o formulário completo ----------
-function QuickEvent({ date, time, defaultList, onClose, onMore }) {
-  const { data, update, loggedUser } = useApp();
-  const toast = useToast();
-  const endDefault = time ? `${pad2(Math.min(23, Number(time.slice(0, 2)) + 1))}:${time.slice(3, 5)}` : '';
-  const [nome, setNome] = useState('');
-  const [d, setD] = useState(date);
-  const [allDay, setAllDay] = useState(!time);
-  const [start, setStart] = useState(time || '09:00');
-  const [end, setEnd] = useState(endDefault || '10:00');
-  const [categoria, setCategoria] = useState(defaultList);
-  const [color, setColor] = useState(() => data.categorias_eventos.find((c) => c.nome === defaultList)?.color || '#3B82F6');
-  const [err, setErr] = useState('');
-
-  const draft = () => ({ ...emptyEvent(categoria, d), nome: nome.trim(), color, startTime: allDay ? '' : start, endTime: allDay ? '' : end });
-  const save = (e) => {
-    e?.preventDefault();
-    if (!nome.trim()) return setErr('Dê um nome ao evento.');
-    const ev = { ...draft(), id: uid(), owner: loggedUser };
-    update('eventos', (prev) => [...prev, ev]);
-    toast('Evento criado! 🎉');
-    onClose();
-  };
-  return (
-    <Sheet open onClose={onClose} title="Novo evento" subtitle={fmtDataLonga(d)} size="sm"
-      footer={<><button className="btn btn-ghost mr-auto" onClick={() => onMore(draft())}>Mais opções</button><button className="btn btn-primary" onClick={save}>Salvar</button></>}>
-      <form className="form" onSubmit={save}>
-        <input className="input input-title" placeholder="Adicionar título" value={nome} onChange={(e) => { setNome(e.target.value); setErr(''); }} data-autofocus />
-        {err && <span className="field-error">{err}</span>}
-        <div className="grid-2">
-          <Field label="Data"><input className="input" type="date" value={d} onChange={(e) => setD(e.target.value)} /></Field>
-          <Field label="Horário">
-            <div className="chip-wrap">
-              <button type="button" className={`chip ${allDay ? 'on' : ''}`} onClick={() => setAllDay(true)}>Dia todo</button>
-              <button type="button" className={`chip ${!allDay ? 'on' : ''}`} onClick={() => setAllDay(false)}>Com horário</button>
-            </div>
-          </Field>
-        </div>
-        {!allDay && (
-          <div className="grid-2">
-            <Field label="Início"><input className="input" type="time" value={start} onChange={(e) => setStart(e.target.value)} /></Field>
-            <Field label="Fim"><input className="input" type="time" value={end} onChange={(e) => setEnd(e.target.value)} /></Field>
-          </div>
-        )}
-        <Field label="Lista">
-          <div className="chip-wrap">
-            {data.categorias_eventos.map((c) => (
-              <button type="button" key={c.id} className={`chip ${categoria === c.nome ? 'on' : ''}`} onClick={() => { setCategoria(c.nome); setColor(c.color || color); }}>{c.icon} {c.nome}</button>
-            ))}
-          </div>
-        </Field>
-        <Field label="Cor"><ColorSwatches value={color} onChange={setColor} /></Field>
-        <button type="submit" hidden />
-      </form>
-    </Sheet>
-  );
-}
-
 function EventRow({ ev, occStart, occEnd, day, list, onClick, showDate }) {
   const multi = occStart !== occEnd;
   return (
@@ -480,7 +429,7 @@ function ListsGrid({ myLists, sharedLists, allEvents, onOpen, onNew }) {
   const card = (k, l) => {
     const n = count(k);
     return (
-      <button key={k} className="list-card" style={{ '--c': l?.color || 'var(--brand)' }} onClick={() => onOpen(k)}>
+      <button key={k} className={`list-card ${l ? '' : 'list-all'}`} style={{ '--c': l?.color || 'var(--brand)' }} onClick={() => onOpen(k)}>
         <span className="list-emoji">{l?.icon || '🌟'}</span>
         <strong>{l?.nome || 'Todos os eventos'}</strong>
         <small>{n ? `${n} nos próximos 30 dias` : 'Nada nos próximos 30 dias'}</small>
@@ -546,7 +495,7 @@ function EventForm({ initial, onClose }) {
     if (!out.isShared) out.sharedWith = [];
     update('eventos', (prev) => (ev.id ? prev.map((x) => (x.id === ev.id ? out : x)) : [...prev, out]));
     toast(ev.id ? 'Evento atualizado.' : 'Evento criado! 🎉');
-    onClose();
+    onClose(true);
   };
 
   return (
@@ -709,7 +658,7 @@ function EventView({ ev, occStart, list, onClose, onEdit, onDuplicate }) {
             {guests.map((g) => {
               const st = eventRsvps.find((r) => r.event_id === ev.id && sameUser(r.username, g))?.status;
               const name = sameUser(g, loggedUser) ? 'Você' : appUsers.find((u) => sameUser(u.username, g))?.name || g;
-              return <li key={g}><Avatar name={fullName(g)} username={g} size={28} /><span>{name}</span><small className={st === 'confirmado' ? 'pos' : st === 'negado' ? 'neg' : 'muted'}>{st === 'confirmado' ? 'vai' : st === 'negado' ? 'não vai' : 'aguardando'}</small></li>;
+              return <li key={g}><Avatar name={fullName(g)} username={g} size={28} /><span>{name}</span>{st && <small className={st === 'confirmado' ? 'pos' : 'neg'}>{st === 'confirmado' ? 'vai' : 'não vai'}</small>}</li>;
             })}
           </ul>
         </div>

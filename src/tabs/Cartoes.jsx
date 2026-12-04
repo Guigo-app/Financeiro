@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { CreditCard, Plus, Pencil, Trash2, Tags, Upload, Check, FileText, LoaderCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import { fmtBRL, fmtNum, parseUserMoney, todayISO, isoFromDate, addDays, fmtDataCurta, uid } from '../lib/utils';
 import { catsOf, catOf, parseCat, encodeCat, labelOf, withCatPatch } from '../lib/expenseCats';
-import { situacaoLimite, pagamentosDaFatura, importarItens, sameFatura, dataNaFatura, faturaAtual, faturaDaCompra, itensDaFatura, faturaLabel, stepFatura, cmpFatura, limiteUsado, catsPessoais, parcelasDa } from '../lib/cards';
+import { situacaoLimite, pagamentosDaFatura, importarItens, sameFatura, dataNaFatura, faturaAtual, faturaDaCompra, itensDaFatura, faturaLabel, stepFatura, cmpFatura, limiteUsado, catsPessoais, parcelasDa, FREQ_LBL } from '../lib/cards';
 import { Sheet, Field, Stepper, ColorSwatches, Empty } from '../components/ui';
 import { CategoriesSheet } from './Contas';
 import { linhasDoPdf, lerFaturaTexto, lerFaturaCsv, categoriaAuto, chaveDesc } from '../lib/importFatura';
@@ -102,7 +102,7 @@ export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClos
                         <strong>{x.compra.titulo || c.nome}</strong>
                         {x.compra.descOriginal && x.compra.titulo !== x.compra.descOriginal && <small className="muted">{x.compra.descOriginal}</small>}
                         <small className="exp-catline" style={{ '--c': c.cor }}>{c.nome}{subName ? ` › ${subName}` : ''}</small>
-                        <small>{fmtDataCurta(x.compra.data)}{x.recorrente ? ' · 🔁 mensal' : x.n > 1 ? ` · parcela ${x.k}/${x.n}` : ''}{x.compra.previsao ? ' · prevista' : ''}{x.compra.importado && !x.compra.previsao ? ' · importado' : ''}</small>
+                        <small>{fmtDataCurta(x.compra.data)}{x.recorrente ? ` · 🔁 ${FREQ_LBL[x.freq || 'mensal']}${x.vezes > 1 ? ` (${x.vezes}×)` : ''}` : x.n > 1 ? ` · parcela ${x.k}/${x.n}` : ''}{x.compra.previsao ? ' · prevista' : ''}{x.compra.importado && !x.compra.previsao ? ' · importado' : ''}</small>
                         {x.compra.obs && <small className="exp-desc">{x.compra.obs}</small>}
                       </span>
                       <span className="exp-amt">
@@ -131,7 +131,6 @@ export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClos
 }
 
 // ---------- Lançar / editar compra no cartão ----------
-const PARC = [1, 2, 3, 4, 5, 6, 10, 12];
 export function CompraSheet({ compra, fatura, card, cards, settings, onClose, onSave, onDelete, onManageCats, onSaveCats }) {
   // fatura escolhida à mão (ex.: lançar numa fatura de meses anteriores)
   const fatInicial = compra ? compra.fatura || null : fatura && !sameFatura(fatura, faturaAtual(card)) ? fatura : null;
@@ -144,7 +143,7 @@ export function CompraSheet({ compra, fatura, card, cards, settings, onClose, on
   const [parcelas, setParcelas] = useState(compra?.parcelas || 1);
   const [recorrente, setRecorrente] = useState(!!compra?.recorrente);
   const [ate, setAte] = useState(compra?.ate || null); // última fatura da recorrência (null = sem fim)
-  const [outraParc, setOutraParc] = useState(compra && !PARC.includes(compra.parcelas) ? String(compra.parcelas) : '');
+  const [freq, setFreq] = useState(compra?.freq || 'mensal');
   const [cat, setCat] = useState(init.cat || (compra ? 'outros' : ''));
   const [sub, setSub] = useState(init.sub || (init.text ? '__outro' : ''));
   const [outro, setOutro] = useState(init.text);
@@ -182,7 +181,7 @@ export function CompraSheet({ compra, fatura, card, cards, settings, onClose, on
       text = '';
     }
     const autoTitulo = titulo.trim() || compra?.descOriginal || subObj?.nome || (sub === '__outro' && outro.trim()) || catObj?.nome || 'Compra';
-    const extra = recorrente ? { recorrente: true, ...(ate ? { ate } : {}), parcelas: 1 } : { parcelas: Math.max(1, parcelas) };
+    const extra = recorrente ? { recorrente: true, freq, ...(ate ? { ate } : {}), parcelas: 1 } : { parcelas: Math.max(1, parcelas) };
     const categoria = encodeCat(cat, subId, text);
     onSave({ ...(compra || {}), id: compra?.id || uid(), cartao, data, ...(fatSel ? { fatura: fatSel } : {}), valor: n, ...extra, titulo: autoTitulo, categoria, obs: obs.trim(), ...(compra?.importado ? { editado: true, previsao: false } : {}) },
       // compra importada: lembrar nome e categoria para a mesma loja nas próximas faturas
@@ -211,26 +210,36 @@ export function CompraSheet({ compra, fatura, card, cards, settings, onClose, on
         <Field label={parcelas > 1 ? 'Valor total da compra' : 'Valor'}>
           <div className="input-affix input-lg"><span className="affix">R$</span><input className="input num" inputMode="decimal" placeholder="0,00" value={valor} onChange={(e) => { setValor(e.target.value); setError(''); }} data-autofocus /></div>
         </Field>
-        <button type="button" className={`toggle-row ${recorrente ? 'on' : ''}`} onClick={() => setRecorrente(!recorrente)}>
-          <span className="mcheck">{recorrente && <Check size={14} strokeWidth={3.5} />}</span>
-          <span>🔁 Repete todo mês <small className="muted">(assinatura, mensalidade)</small></span>
-        </button>
-        {recorrente ? (
-          <Field label="Até quando?" hint={ate ? `Última cobrança na fatura de ${faturaLabel(ate, true)}` : 'Sem data para acabar: entra em todas as faturas (até o fim do ano que vem).'}>
-            <div className="chip-wrap">
-              <button type="button" className={`chip ${!ate ? 'on' : ''}`} onClick={() => setAte(null)}>Sem fim</button>
-              {ate ? <Stepper label={faturaLabel(ate, true)} onPrev={() => setAte(stepFatura(ate, -1))} onNext={() => setAte(stepFatura(ate, 1))} />
-                : <button type="button" className="chip" onClick={() => setAte(stepFatura(first, 11))}>Definir fim</button>}
-            </div>
+        <div className="grid-2">
+          <Field label="Frequência">
+            <select className="input" value={recorrente ? freq : 'unica'} onChange={(e) => { const v = e.target.value; if (v === 'unica') setRecorrente(false); else { setRecorrente(true); setFreq(v); setParcelas(1); } }}>
+              <option value="unica">Compra única</option>
+              <option value="semanal">🔁 Toda semana</option>
+              <option value="mensal">🔁 Todo mês (assinatura)</option>
+              <option value="anual">🔁 Todo ano (anuidade)</option>
+            </select>
           </Field>
-        ) : (
-        <Field label="Parcelas" hint={parcelas > 1 && n > 0 ? `${parcelas}× de ${fmtBRL(prev[0]?.valor || 0)}` : undefined}>
-          <div className="chip-wrap">
-            {PARC.map((p) => <button type="button" key={p} className={`chip ${parcelas === p && !outraParc ? 'on' : ''}`} onClick={() => { setParcelas(p); setOutraParc(''); }}>{p === 1 ? 'À vista' : `${p}×`}</button>)}
-            <input className="input input-sm parcel-input" inputMode="numeric" placeholder="Outro" value={outraParc} onChange={(e) => { const v = e.target.value.replace(/\D/g, '').slice(0, 2); setOutraParc(v); setParcelas(Math.max(1, Number(v) || 1)); }} aria-label="Outro número de parcelas" />
-          </div>
-        </Field>
+          {recorrente ? (
+            <Field label="Até quando?">
+              <select className="input" value={ate ? 'fim' : 'sem'} onChange={(e) => setAte(e.target.value === 'sem' ? null : stepFatura(first, 11))}>
+                <option value="sem">Sem data para acabar</option>
+                <option value="fim">Até uma fatura…</option>
+              </select>
+            </Field>
+          ) : (
+            <Field label="Parcelas">
+              <select className="input" value={parcelas} onChange={(e) => setParcelas(Number(e.target.value))}>
+                {Array.from({ length: 24 }, (_, i) => i + 1).map((p) => <option key={p} value={p}>{p === 1 ? 'À vista' : `${p}× ${n > 0 ? `de ${fmtBRL(Math.floor(n * 100 / p) / 100)}` : ''}`}</option>)}
+              </select>
+            </Field>
+          )}
+        </div>
+        {recorrente && ate && (
+          <Field label="Última cobrança" hint={`Entra até a fatura de ${faturaLabel(ate, true)}`}>
+            <Stepper wide label={faturaLabel(ate, true)} onPrev={() => setAte(stepFatura(ate, -1))} onNext={() => setAte(stepFatura(ate, 1))} />
+          </Field>
         )}
+        {recorrente && <p className="field-hint">{freq === 'semanal' ? `Cobrança a cada 7 dias a partir da data da compra; cada fatura soma as semanas que caem nela.` : freq === 'anual' ? 'Entra uma vez por ano, sempre na fatura do mesmo mês.' : 'Entra em todas as faturas.'} Ao importar a fatura real, a cobrança prevista é trocada pela real.</p>}
         <Field label="Categoria">
           <div className="cat-grid">
             {cats.map((c) => (
@@ -293,7 +302,7 @@ export function CardForm({ card, onCancel, onSave, onDelete }) {
   const [err, setErr] = useState('');
   const save = () => {
     if (!c.nome.trim()) return setErr('Dê um nome ao cartão.');
-    onSave({ id: c.id || uid(), nome: c.nome.trim(), limite: parseUserMoney(c.limiteTxt) || 0, fechamento: c.fechamento, vencimento: c.vencimento, cor: c.cor, planilha: c.planilha || 'pago', item: c.item || `Cartão ${c.nome.trim()}` });
+    onSave({ id: c.id || uid(), nome: c.nome.trim(), limite: parseUserMoney(c.limiteTxt) || 0, fechamento: c.fechamento, vencimento: c.vencimento, cor: c.cor, item: c.item || `Cartão ${c.nome.trim()}` });
   };
   return (
     <div className="card-form">
@@ -304,12 +313,6 @@ export function CardForm({ card, onCancel, onSave, onDelete }) {
         <Field label="Dia de vencimento"><input className="input" inputMode="numeric" placeholder="Ex: 10" value={c.vencimento} onChange={(e) => setC({ ...c, vencimento: e.target.value.replace(/\D/g, '').slice(0, 2) })} /></Field>
       </div>
       <Field label="Cor"><ColorSwatches value={c.cor} onChange={(cor) => setC({ ...c, cor })} /></Field>
-      <Field label="Na planilha, entra" hint={(c.planilha || 'pago') === 'pago' ? 'Antecipações no mês em que você pagou + o restante no mês do vencimento (o dinheiro que de fato saiu).' : 'O total das compras da fatura, no mês do vencimento.'}>
-        <div className="chip-wrap">
-          <button type="button" className={`chip ${(c.planilha || 'pago') === 'pago' ? 'on' : ''}`} onClick={() => setC({ ...c, planilha: 'pago' })}>O que eu pago em cada mês</button>
-          <button type="button" className={`chip ${c.planilha === 'compras' ? 'on' : ''}`} onClick={() => setC({ ...c, planilha: 'compras' })}>Total de compras da fatura</button>
-        </div>
-      </Field>
       <div className="row-end">
         {onDelete && <button className="btn btn-danger-soft btn-sm mr-auto" onClick={onDelete}><Trash2 size={15} /> Remover cartão</button>}
         <button className="btn btn-ghost btn-sm" onClick={onCancel}>Cancelar</button>

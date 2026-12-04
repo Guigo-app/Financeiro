@@ -5,7 +5,8 @@ import { supabase } from '../lib/supabase';
 import { fmtBRL, parseUserMoney, todayISO, isoToBR, brToISO, MESES_LONGOS, sameUser, fmtDataCurta, fmtNum, isoFromDate, addDays, uid } from '../lib/utils';
 import { catsOf, catOf, isMissingColumn, CATEGORIAS_SQL, parseCat, encodeCat, labelOf, withCatPatch, isDefaultCat } from '../lib/expenseCats';
 import { participantes, calcBalances, simplify } from '../lib/split';
-import { Sheet, Field, Segmented, ColorSwatches, EmojiPicker, Avatar, AvatarStack, Empty, UserChips } from '../components/ui';
+import { Sheet, Field, Segmented, ColorSwatches, EmojiPicker, Avatar, AvatarStack, Empty, UserChips, Icone } from '../components/ui';
+import { isImagemIcone } from '../lib/emojis';
 import { useToast, useConfirm } from '../lib/hooks';
 
 const myNet = (net, me) => Object.entries(net).find(([k]) => sameUser(k, me))?.[1] || 0;
@@ -24,7 +25,7 @@ export default function Contas() {
   return (
     <div className="page">
       <div className="toolbar">
-        <div className="toolbar-title"><h2>Seus grupos</h2><span className="muted small">{grupos.length} grupo(s)</span></div>
+        <div className="toolbar-title"><h2 className="page-title-brand">Meus grupos de contas</h2><span className="muted small">{grupos.length} grupo(s)</span></div>
         <div className="toolbar-end"><button className="btn btn-primary hide-sm" onClick={() => setGroupSheet({})}><Plus size={16} /> Novo grupo</button></div>
       </div>
       {grupos.length === 0 ? (
@@ -38,7 +39,7 @@ export default function Contas() {
             const bal = myNet(calcBalances(exps, members.map((m) => m.username)), loggedUser);
             return (
               <button key={g.id} className="group-card" style={{ '--g': g.cor || 'var(--brand)' }} onClick={() => setOpenId(g.id)}>
-                <span className="group-emoji">{g.icone}</span>
+                <span className="group-emoji"><Icone v={g.icone} /></span>
                 <span className="group-info">
                   <strong>{g.nome}</strong>
                   <AvatarStack users={members} size={22} />
@@ -140,7 +141,7 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
       <div className="toolbar">
         <button className="icon-btn icon-btn-outline" onClick={onBack} aria-label="Voltar"><ArrowLeft size={18} /></button>
         <div className="toolbar-title">
-          <h2><span className="emoji-inline">{grupo.icone}</span> {grupo.nome}</h2>
+          <h2><span className="emoji-inline"><Icone v={grupo.icone} /></span> {grupo.nome}</h2>
           <span className="muted small">{members.length} participante(s)</span>
         </div>
         <div className="toolbar-end">
@@ -337,7 +338,7 @@ function PaymentSheet({ pay, grupo, members, transfers, onClose }) {
   };
   const people = members.map((m) => ({ ...m, you: sameUser(m.username, loggedUser) }));
   return (
-    <Sheet open onClose={onClose} title={pay ? 'Editar pagamento' : 'Registrar pagamento'} subtitle={`${grupo.icone} ${grupo.nome}`}
+    <Sheet open onClose={onClose} title={pay ? 'Editar pagamento' : 'Registrar pagamento'} subtitle={isImagemIcone(grupo.icone) ? grupo.nome : `${grupo.icone} ${grupo.nome}`}
       footer={<>
         {pay && <button className="btn btn-danger-soft mr-auto" onClick={del}><Trash2 size={16} /> Excluir</button>}
         <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
@@ -461,7 +462,7 @@ function ExpenseSheet({ exp, grupo, members, onClose, onDelete, onManageCats }) 
   ];
 
   return (
-    <Sheet open onClose={onClose} title={exp ? 'Editar gasto' : 'Lançar gasto'} subtitle={`${grupo.icone} ${grupo.nome}`}
+    <Sheet open onClose={onClose} title={exp ? 'Editar gasto' : 'Lançar gasto'} subtitle={isImagemIcone(grupo.icone) ? grupo.nome : `${grupo.icone} ${grupo.nome}`}
       footer={<>
         {exp && <button className="btn btn-danger-soft mr-auto" onClick={() => onDelete(exp)}><Trash2 size={16} /> Excluir</button>}
         <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
@@ -581,7 +582,7 @@ export function CategoriesSheet({ grupo, focusId, onClose, onSave }) {
   };
 
   return (
-    <Sheet open onClose={onClose} title="Categorias e subcategorias" subtitle={`${grupo.icone} ${grupo.nome}`} size="md">
+    <Sheet open onClose={onClose} title="Categorias e subcategorias" subtitle={isImagemIcone(grupo.icone) ? grupo.nome : `${grupo.icone} ${grupo.nome}`} size="md">
       {missing && <SqlHelp />}
       <ul className="cat-admin">
         {cats.map((c) => (
@@ -706,7 +707,7 @@ function GroupSheet({ grupo, members, onClose, onDeleted }) {
       </>}>
       <div className="form">
         <div className="ident-row">
-          <EmojiPicker value={icone} onChange={setIcone} color={cor} />
+          <EmojiPicker value={icone} onChange={setIcone} color={cor} allowImage />
           <Field label="Nome do grupo" className="grow"><input className="input" placeholder="Ex: Casa, Viagem Natal" value={nome} onChange={(e) => { setNome(e.target.value); setError(''); }} /></Field>
         </div>
         <Field label="Cor"><ColorSwatches value={cor} onChange={setCor} /></Field>

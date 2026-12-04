@@ -4,6 +4,8 @@
 // A planilha recebe só o TOTAL de cada fatura, no item da fatura do cartão (card.item).
 import { MESES, MESES_LONGOS, fmtNum, todayISO } from './utils';
 
+export const FREQ_LBL = { semanal: 'semanal', mensal: 'mensal', anual: 'anual' };
+
 const norm = (y, m) => ({ y: y + Math.floor(m / 12), m: ((m % 12) + 12) % 12 });
 
 // Em que fatura (mês de vencimento) cai uma compra feita no dia `iso`
@@ -29,8 +31,29 @@ export function parcelasDa(card, compra) {
     const lim = compra.ate || { y: hoje.getFullYear() + 1, m: 11 };
     const out = [];
     const pular = compra.pular || []; // faturas importadas: a cobrança real já veio no arquivo
-    for (let f = ini, k = 1; (f.y - lim.y) * 12 + (f.m - lim.m) <= 0 && k <= 120; f = norm(f.y, f.m + 1), k++) {
-      if (!pular.some((x) => x.y === f.y && x.m === f.m)) out.push({ ...f, k, n: 0, valor: Number(compra.valor) || 0, recorrente: true });
+    const pula = (f) => pular.some((x) => x.y === f.y && x.m === f.m);
+    const valor = Number(compra.valor) || 0;
+    const freq = compra.freq || 'mensal';
+    if (freq === 'semanal') {
+      // uma cobrança a cada 7 dias a partir da data; soma as cobranças que caem em cada fatura
+      const d0 = new Date(`${compra.data || todayISO()}T12:00:00`);
+      const desloc = compra.fatura ? cmpFatura(compra.fatura, faturaDaCompra(card, compra.data)) : 0;
+      const porFat = new Map();
+      for (let i = 0; i < 600; i++) {
+        const d = new Date(d0); d.setDate(d.getDate() + i * 7);
+        const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const f0 = faturaDaCompra(card, iso); const f = norm(f0.y, f0.m + desloc);
+        if (cmpFatura(f, lim) > 0) break;
+        const key = `${f.y}-${f.m}`;
+        porFat.set(key, { ...f, q: (porFat.get(key)?.q || 0) + 1 });
+      }
+      let k = 0;
+      porFat.forEach((f) => { k++; if (!pula(f)) out.push({ y: f.y, m: f.m, k, n: 0, valor: Math.round(valor * f.q * 100) / 100, vezes: f.q, recorrente: true, freq }); });
+      return out;
+    }
+    const passo = freq === 'anual' ? 12 : 1;
+    for (let f = ini, k = 1; cmpFatura(f, lim) <= 0 && k <= 120; f = norm(f.y, f.m + passo), k++) {
+      if (!pula(f)) out.push({ ...f, k, n: 0, valor, recorrente: true, freq });
     }
     return out;
   }
@@ -76,14 +99,12 @@ export const periodoDaData = (settings, iso) => {
 };
 // Na planilha, por padrão entra o que você PAGA em cada mês:
 //   antecipações no mês em que foram pagas + o restante da fatura no vencimento.
-// Com card.planilha === 'compras', entra o total de compras no mês da fatura.
 export function totaisDoCartao(settings, card) {
   const out = {};
   const add = (k, v) => { out[k] = (out[k] || 0) + v; };
   (settings.compras || []).forEach((c) => {
     if (c.cartao !== card.id) return;
     if (isPagamento(c)) {
-      if (card.planilha === 'compras') return;
       add(`ano_${c.fatura.y}|${periodoDaFatura(settings, card, c.fatura.m)}`, -c.valor);
       add(`ano_${c.data.slice(0, 4)}|${periodoDaData(settings, c.data)}`, c.valor);
       return;

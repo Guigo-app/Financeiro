@@ -15,8 +15,9 @@ import { Sheet, ActionList, Field, Segmented, Stepper, ColorSwatches, Empty } fr
 import { useToast, useConfirm, useLongPress } from '../lib/hooks';
 import { PagamentoSheet, CardSheet, CardForm, ImportSheet, CompraSheet } from './Cartoes';
 import { CategoriesSheet } from './Contas';
-import { periodoDaData, situacaoLimite, totaisDoCartao, pagamentosDaFatura, comprasComValorDaPlanilha, catsPessoais, sincronizarFaturas, faturaAtual, periodoDaFatura, faturaLabel, itensDaFatura, stepFatura } from '../lib/cards';
+import { periodoDaData, situacaoLimite, totaisDoCartao, pagamentosDaFatura, comprasComValorDaPlanilha, catsPessoais, sincronizarFaturas, faturaAtual, periodoDaFatura, faturaLabel, itensDaFatura, stepFatura, FREQ_LBL } from '../lib/cards';
 
+const REMANESCENTE = false;
 const BASE_SECTIONS = [
   { key: 'Rendas', label: 'Rendas', op: 'soma', color: 'var(--inc)', Icon: TrendingUp, sym: '↗', falta: 'A receber', feito: 'confirmado' },
   { key: 'Gastos', label: 'Despesas', op: 'subtracao', color: 'var(--exp)', Icon: TrendingDown, sym: '↘', falta: 'A pagar', feito: 'confirmado' },
@@ -52,7 +53,6 @@ export default function Planilha() {
   // No celular as seções começam fechadas (abre só a que tocar); no computador começam abertas
   const isCollapsed = (k) => collapsed[k] ?? !isDesktop;
   const toggleCollapsed = (k) => setCollapsed((c) => ({ ...c, [k]: !(c[k] ?? !isDesktop) }));
-  const [showFalta, setShowFalta] = useState({});
   const [showSaldoExtra, setShowSaldoExtra] = useState(false);
   const [selection, setSelection] = useState(null);
   const [itemSheet, setItemSheet] = useState(null);
@@ -61,6 +61,11 @@ export default function Planilha() {
   const [addItem, setAddItem] = useState(null);
   const [catSheet, setCatSheet] = useState(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  // sub-telas abertas a partir de um menu: ao voltar/cancelar, reabre o menu de onde vieram
+  const backTo = useRef(null);
+  const viaMenu = (back, fn) => { backTo.current = back; fn(); };
+  const voltar = () => { const b = backTo.current; backTo.current = null; b?.(); };
+  const feito = () => { backTo.current = null; };
   const [configOpen, setConfigOpen] = useState(false);
   const [focus, setFocus] = useState(false);
   const [cardOpen, setCardOpen] = useState(null); // { id, inicio? }
@@ -172,19 +177,20 @@ export default function Planilha() {
     return s.op === 'soma' ? acc + t : acc - t;
   }, 0);
 
+  // (função "levar o saldo para o próximo período" removida)
   // Saldo remanescente: o confirmado acumulado de todos os períodos anteriores entra no período seguinte
   const carry = useMemo(() => {
     const out = Array(P).fill(0);
-    if (!settings.remanescente) return out;
+    if (!REMANESCENTE) return out;
     const years = Object.keys(valores).map((k) => Number(k.replace('ano_', ''))).filter((y) => !isNaN(y) && y < ano);
     let acc = 0;
     for (let y = Math.min(ano, ...years); y < ano; y++) periods.forEach((p) => { acc += ownSaldoIn(`ano_${y}`, p.key, 'validados'); });
     periods.forEach((p, i) => { out[i] = acc; acc += ownSaldoIn(anoKey, p.key, 'validados'); });
     return out;
-  }, [data, ano, settings.periodo, settings.remanescente]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, ano, settings.periodo, REMANESCENTE]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const saldo = (i, filtro = 'todos') => ownSaldoIn(anoKey, periods[i].key, filtro) + carry[i];
-  const saldoAcumulado = (i) => periods.slice(0, i + 1).reduce((a, p) => a + ownSaldoIn(anoKey, p.key), 0) + (settings.remanescente ? carry[0] : 0);
+  const saldoAcumulado = (i) => periods.slice(0, i + 1).reduce((a, p) => a + ownSaldoIn(anoKey, p.key), 0) + (REMANESCENTE ? carry[0] : 0);
 
   // período seguinte (atravessa o ano)
   const nextPeriod = (i) => (i + 1 < P ? { ak: anoKey, pk: periods[i + 1].key } : { ak: `ano_${ano + 1}`, pk: periods[0].key });
@@ -654,7 +660,7 @@ export default function Planilha() {
   const cellProps = (s, item, p, i) => ({
     value: isChecked(p.key, item) ? realRaw(p.key, item) : raw(p.key, item), checked: isChecked(p.key, item),
     // confirmado: em cima o valor real, embaixo (cinza) o previsto
-    teto: isChecked(p.key, item) && (temReal(p.key, item) || raw(p.key, item)) ? raw(p.key, item) || '0,00' : '', onCommitReal: (t) => commitReal(p.key, item, t), note: nota(p.key, item), tint: itemColors[s.key]?.[item],
+    teto: '', // o previsto aparece só nos totais onCommitReal: (t) => commitReal(p.key, item, t), note: nota(p.key, item), tint: itemColors[s.key]?.[item],
     isNow: ano === curYear && i === curP, sec: s, onCard: !!cardOfItem(item), col: i, item, mes: p.short,
     onChange: (t) => setRaw(p.key, item, t), onCommit: (t) => commitValor(p.key, item, t), onToggle: () => toggleCheck(p.key, item),
     onMenu: () => setCellSheet({ tipo: s.key, item, pIdx: i }),
@@ -663,6 +669,16 @@ export default function Planilha() {
     onToolDown: () => { if (tool === 'pintar') { painting.current = true; paintCell(p.key, item); } },
     onToolEnter: () => { if (tool === 'pintar' && painting.current) paintCell(p.key, item); },
   });
+  // Total da coluna: mostra o previsto enquanto houver item com valor sem check;
+  // quando tudo foi confirmado, não há mais previsão — fica só o confirmado.
+  const totCell = (pks, items) => {
+    const prev = pks.reduce((a, pk) => a + total(pk, items), 0);
+    const ok = pks.reduce((a, pk) => a + total(pk, items, 'validados'), 0);
+    const falta = pks.some((pk) => items.some((it) => !isOnCard(settings, it) && !isChecked(pk, it) && val(pk, it)));
+    if (!falta && Math.abs(prev) < 0.005) return <b className="tot-zero">{fm(0)}</b>;
+    if (!falta) return <b className="tot-ok" title="Tudo confirmado">✓ {fm(ok)}</b>;
+    return <><b>{fm(prev)}</b><small>✓ {fm(ok)}</small></>;
+  };
   const compact = focus || (fitOn && NC > 6); // muitas colunas: números sem "R$" para caber mais
   const fm = compact ? fmtNum : fmtBRL;
 
@@ -674,7 +690,7 @@ export default function Planilha() {
         <span className="real-wrap">
           <input key={v} className={cls} inputMode="decimal" placeholder="0,00" defaultValue={v} aria-label={`${aria} (valor real)`}
             onFocus={(e) => e.target.select()} onBlur={(e) => { if (e.target.value !== v) commitReal(pk, it, e.target.value); }} onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }} />
-          {(temReal(pk, it) || raw(pk, it)) && <small className="teto-mini">prev. {raw(pk, it) || '0,00'}</small>}
+
         </span>
       );
     }
@@ -703,7 +719,7 @@ export default function Planilha() {
     const mi = blockStart + k;
     const pis = shown.filter(({ p }) => p.mes === mi);
     const secs = sections.map((s) => ({ ...s, t: pis.reduce((a, { p }) => a + total(p.key, categorias[s.key] || []), 0) })).filter((s) => (categorias[s.key] || []).length);
-    const own = pis.reduce((a, { p }) => a + ownSaldoIn(anoKey, p.key), 0) + (settings.remanescente ? carry[pis[0]?.i || 0] : 0);
+    const own = pis.reduce((a, { p }) => a + ownSaldoIn(anoKey, p.key), 0) + (REMANESCENTE ? carry[pis[0]?.i || 0] : 0);
     let done = 0; let all = 0;
     pis.forEach(({ p }) => allItemNames.forEach((it) => { if (val(p.key, it)) { all += 1; if (isChecked(p.key, it)) done += 1; } }));
     return { mi, nome, pis, secs, saldo: own, done, all };
@@ -711,9 +727,10 @@ export default function Planilha() {
   const renderMobileBlock = () => (
     <div className={`mob-block ${quinz ? 'quinz-mob' : ''}`}>
       <div className="mob-sum">
-        <div><small>Rendas</small><strong className="num inc">{fmtBRL(r.rendas)}</strong></div>
-        <div><small>Despesas</small><strong className="num exp">{fmtBRL(r.gastos)}</strong></div>
-        <div><small>Saldo</small><strong className={`num ${r.saldo < 0 ? 'neg' : 'pos'}`}>{fmtBRL(r.saldo)}</strong></div>
+        <div className="ms-saldo"><small>Saldo · {blockLabel}</small><strong className={`num ${r.saldo < 0 ? 'neg' : 'pos'}`}>{fmtBRL(r.saldo)}</strong><em>✓ confirmado {fmtBRL(r.saldoOk)}</em></div>
+        <div><small>Rendas</small><strong className="num inc">{fmtBRL(r.rendas)}</strong><em>✓ {fmtBRL(r.rendasOk)}</em></div>
+        <div><small>Despesas</small><strong className="num exp">{fmtBRL(r.gastos)}</strong><em>✓ {fmtBRL(r.gastosOk)}</em></div>
+        <div><small>Investim.</small><strong className="num inv">{fmtBRL(r.invest)}</strong><em>✓ {fmtBRL(r.investOk)}</em></div>
       </div>
       <Segmented value={mobView} onChange={setMobView} options={[{ value: 'mes', label: 'Por mês' }, { value: 'item', label: 'Por item' }]} />
 
@@ -813,9 +830,9 @@ export default function Planilha() {
         </Sheet>
       )}
       {newCard && (
-        <Sheet open onClose={() => setNewCard(false)} title="Novo cartão de crédito" subtitle="Planilha" size="md">
-          <CardForm card={{ nome: '', limite: 0, fechamento: '', vencimento: '', cor: '#8B5CF6' }} onCancel={() => setNewCard(false)}
-            onSave={(c) => { saveCard(c); setNewCard(false); toast(`Cartão ${c.nome} criado. Toque nele para lançar as compras.`); }} />
+        <Sheet open onClose={() => { setNewCard(false); voltar(); }} title="Novo cartão de crédito" subtitle="Planilha" size="md">
+          <CardForm card={{ nome: '', limite: 0, fechamento: '', vencimento: '', cor: '#8B5CF6' }} onCancel={() => { setNewCard(false); voltar(); }}
+            onSave={(c) => { feito(); saveCard(c); setNewCard(false); toast(`Cartão ${c.nome} criado. Toque nele para lançar as compras.`); }} />
         </Sheet>
       )}
       {compraEdit && compraEdit.card && (
@@ -884,13 +901,13 @@ export default function Planilha() {
             action={<button className="btn btn-primary" onClick={() => setNewCard(true)}><Plus size={16} /> Novo cartão</button>} />
         ) : (
           <>
-            <div className="cc-toolbar">
+            <div className="toolbar">
               <Stepper wide label={`Fatura de ${faturaLabel(fatMes, true)}`} onPrev={() => setCcMes(stepFatura(fatMes, -1))} onNext={() => setCcMes(stepFatura(fatMes, 1))} onLabelClick={() => setCcMes(null)} />
-              <span className="cards-sum-actions">
-                <button className="btn btn-ghost" onClick={() => setNewCard(true)}><Plus size={16} /> Cartão</button>
-                <button className="btn btn-ghost" onClick={() => setImportOpen(true)}><Upload size={16} /> Importar fatura</button>
-                <button className="btn btn-primary" onClick={() => setCompraEdit({ card: settings.cartoes.find((c) => c.id === ccCard) || settings.cartoes[0], fatura: fatMes })}><Plus size={16} /> Lançar compra</button>
-              </span>
+              <div className="toolbar-end">
+                <button className="icon-btn icon-btn-outline" onClick={() => setImportOpen(true)} title="Importar fatura (PDF ou CSV)" aria-label="Importar fatura"><Upload size={16} /></button>
+                <button className="icon-btn icon-btn-outline" onClick={() => setNewCard(true)} title="Novo cartão" aria-label="Novo cartão"><CreditCard size={16} /></button>
+                <button className="btn btn-primary" onClick={() => setCompraEdit({ card: settings.cartoes.find((c) => c.id === ccCard) || settings.cartoes[0], fatura: fatMes })}><Plus size={16} /> Compra</button>
+              </div>
             </div>
 
             <div className="cc-chips">
@@ -980,7 +997,7 @@ export default function Planilha() {
                         <span className="exp-text">
                           <strong>{x.compra.titulo || x.l.cat.nome}</strong>
                           <small className="exp-catline" style={{ '--c': x.l.cat.cor }}>{x.l.cat.nome}{x.l.subName ? ` › ${x.l.subName}` : ''}</small>
-                          <small>{settings.cartoes.length > 1 && <span className="cc-chip" style={{ '--cc': x.card.cor || '#8B5CF6' }}>{x.card.nome}</span>} {fmtDataCurta(x.compra.data)}{x.recorrente ? ' · 🔁 mensal' : x.n > 1 ? ` · parcela ${x.k}/${x.n}` : ''}{x.compra.obs ? ` · ${x.compra.obs}` : ''}{x.compra.descOriginal && x.compra.titulo !== x.compra.descOriginal ? ` · ${x.compra.descOriginal}` : ''}</small>
+                          <small>{settings.cartoes.length > 1 && <span className="cc-chip" style={{ '--cc': x.card.cor || '#8B5CF6' }}>{x.card.nome}</span>} {fmtDataCurta(x.compra.data)}{x.recorrente ? ` · 🔁 ${FREQ_LBL[x.freq || 'mensal']}${x.vezes > 1 ? ` (${x.vezes}×)` : ''}` : x.n > 1 ? ` · parcela ${x.k}/${x.n}` : ''}{x.compra.obs ? ` · ${x.compra.obs}` : ''}{x.compra.descOriginal && x.compra.titulo !== x.compra.descOriginal ? ` · ${x.compra.descOriginal}` : ''}</small>
                         </span>
                         <span className="exp-amt"><strong className={`num ${x.valor < 0 ? 'pos' : ''}`}>{fmtBRL(x.valor)}</strong>{x.n > 1 && <small className="muted">total {fmtBRL(x.compra.valor)}</small>}</span>
                       </button>
@@ -992,7 +1009,7 @@ export default function Planilha() {
 
             {recorrentes.length > 0 && (
               <section className="exp-month">
-                <header><span>🔁 Assinaturas e mensalidades</span><span className="num muted">{fmtBRL(recorrentes.reduce((a, x) => a + Number(x.valor), 0))} por mês</span></header>
+                <header><span>🔁 Assinaturas e cobranças recorrentes</span><span className="num muted">≈ {fmtBRL(recorrentes.reduce((a, x) => a + Number(x.valor) * ({ semanal: 52 / 12, anual: 1 / 12 }[x.freq] || 1), 0))} por mês</span></header>
                 <ul className="exp-list">
                   {recorrentes.map((x) => {
                     const card = settings.cartoes.find((k) => k.id === x.cartao);
@@ -1006,7 +1023,7 @@ export default function Planilha() {
                             <small className="exp-catline" style={{ '--c': l.cat.cor }}>{l.cat.nome}{l.subName ? ` › ${l.subName}` : ''}</small>
                             <small><span className="cc-chip" style={{ '--cc': card.cor || '#8B5CF6' }}>{card.nome}</span> {x.ate ? `até ${faturaLabel(x.ate)}` : 'sem data para acabar'}</small>
                           </span>
-                          <span className="exp-amt"><strong className="num">{fmtBRL(x.valor)}</strong><small className="muted">por mês</small></span>
+                          <span className="exp-amt"><strong className="num">{fmtBRL(x.valor)}</strong><small className="muted">{{ semanal: 'por semana', anual: 'por ano' }[x.freq] || 'por mês'}</small></span>
                         </button>
                       </li>
                     );
@@ -1082,82 +1099,68 @@ export default function Planilha() {
       return { ...s, items, t, ok, max: items[0]?.v || 1 };
     }).filter((s) => (categorias[s.key] || []).length);
     const saidas = secs.filter((s) => s.op !== 'soma').reduce((a, s) => a + s.t, 0);
-    const ativa = secs.find((s) => s.key === resTab);
-    const tab = ativa ? resTab : 'geral';
+    const aberto = resTab; // categoria aberta (detalhe) — ou nenhuma
     const cartoesNoPeriodo = settings.cartoes.map((c) => {
       const ms = [...new Set(shown.map(({ p }) => p.mes))];
       return { c, v: ms.reduce((a, m) => a + Math.abs(faturaNaPlanilha(c, { y: ano, m })), 0) };
     }).filter((x) => x.v);
+    const detalhe = (ativa) => (
+      <div className="res-detail">
+        <small className="muted">{ativa.items.length} item(ns) com valor · confirmado {fmtBRL(ativa.ok)} · falta {fmtBRL(ativa.t - ativa.ok)}</small>
+        {ativa.t > 0 && <div className="res-okbar"><span style={{ width: `${Math.round((ativa.ok / ativa.t) * 100)}%` }} /></div>}
+        {ativa.items.length === 0 ? <p className="muted small pad-y">Nada lançado neste período.</p> : (
+          <ul className="rank res-rank">
+            {ativa.items.map((x) => (
+              <li key={x.key}>
+                <div className="rank-top"><span>{x.icone ? <span className="res-ico">{x.icone}</span> : <span className="dot" style={{ background: x.cor }} />}{x.it}{(x.cartoes || x.cartao) && <span className="res-cc" title={x.cartoes ? `No cartão: ${[...x.cartoes].join(', ')}` : 'Fatura do cartão'}><CreditCard size={12} /></span>}</span><span className="num">{fmtBRL(x.v)} <small className="muted">{ativa.t ? Math.round((x.v / ativa.t) * 100) : 0}%</small></span></div>
+                <div className="rank-bar"><span style={{ width: `${(Math.max(0, x.v) / ativa.max) * 100}%`, background: x.cor }} /></div>
+                {x.subs && Object.keys(x.subs).length > 0 && <small className="res-subs">{Object.entries(x.subs).sort((a, b) => b[1] - a[1]).map(([n, v]) => `${n} ${fmtBRL(v)}`).join(' · ')}</small>}
+              </li>
+            ))}
+          </ul>
+        )}
+        {ativa.key === 'Gastos' && cartoesNoPeriodo.length > 0 && (
+          <div className="res-cards">
+            <span className="field-label">Faturas dos cartões no período</span>
+            {cartoesNoPeriodo.map(({ c, v }) => (
+              <button key={c.id} className="res-card-line" style={{ '--cc': c.cor || '#8B5CF6' }} onClick={() => setCardOpen({ id: c.id, inicio: { y: ano, m: shown[0].p.mes } })}>
+                <CreditCard size={15} /><span>{c.nome}</span><strong className="num">{fmtBRL(v)}</strong>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
     return (
       <div className="resumo-page">
-        <div className="folder-tabs" role="tablist">
-          <button role="tab" aria-selected={tab === 'geral'} className={tab === 'geral' ? 'on' : ''} style={{ '--sec': 'var(--brand)' }} onClick={() => setResTab('geral')}>Visão geral</button>
-          {secs.map((s) => (
-            <button key={s.key} role="tab" aria-selected={tab === s.key} className={tab === s.key ? 'on' : ''} style={{ '--sec': s.color }} onClick={() => setResTab(s.key)}>
-              <span className="sec-sym">{s.sym}</span>{s.label}
-            </button>
-          ))}
+        {/* Visão geral: números do período; tocar numa categoria abre o detalhe dela ali mesmo */}
+        <div className="kpis res-kpis">
+          <div className={`kpi kpi-saldo ${rr.saldo < 0 ? 'neg' : ''}`}><span className="kpi-label">Saldo · {blockLabel}</span><strong className="kpi-value num">{fmtBRL(rr.saldo)}</strong><span className="kpi-sub">confirmado {fmtBRL(rr.saldoOk)}</span></div>
+          <div className="kpi" style={{ '--k': 'var(--inc)' }}><span className="kpi-label"><TrendingUp size={15} /> Rendas</span><strong className="kpi-value num">{fmtBRL(rr.rendas)}</strong><span className="kpi-sub">confirmado {fmtBRL(rr.rendasOk)}</span></div>
+          <div className="kpi" style={{ '--k': 'var(--exp)' }}><span className="kpi-label"><TrendingDown size={15} /> Despesas</span><strong className="kpi-value num">{fmtBRL(rr.gastos)}</strong><span className="kpi-sub">{rr.rendas ? `${Math.round((rr.gastos / rr.rendas) * 100)}% das rendas` : `confirmado ${fmtBRL(rr.gastosOk)}`}</span></div>
+          <div className="kpi" style={{ '--k': 'var(--inv)' }}><span className="kpi-label"><PiggyBank size={15} /> Investimentos</span><strong className="kpi-value num">{fmtBRL(rr.invest)}</strong><span className="kpi-sub">{rr.rendas ? `${Math.round((rr.invest / rr.rendas) * 100)}% das rendas` : `confirmado ${fmtBRL(rr.investOk)}`}</span></div>
         </div>
-        <div className="folder-panel" style={{ '--sec': ativa ? ativa.color : 'var(--brand)' }}>
-          {tab === 'geral' ? (
-            <>
-              <div className="kpis">
-                <div className="kpi" style={{ '--k': 'var(--inc)' }}><span className="kpi-label"><TrendingUp size={15} /> Rendas</span><strong className="kpi-value num">{fmtBRL(rr.rendas)}</strong><span className="kpi-sub">confirmado {fmtBRL(rr.rendasOk)}</span></div>
-                <div className="kpi" style={{ '--k': 'var(--exp)' }}><span className="kpi-label"><TrendingDown size={15} /> Despesas</span><strong className="kpi-value num">{fmtBRL(rr.gastos)}</strong><span className="kpi-sub">confirmado {fmtBRL(rr.gastosOk)}</span></div>
-                <div className="kpi" style={{ '--k': 'var(--inv)' }}><span className="kpi-label"><PiggyBank size={15} /> Investimentos</span><strong className="kpi-value num">{fmtBRL(rr.invest)}</strong><span className="kpi-sub">confirmado {fmtBRL(rr.investOk)}</span></div>
-                <div className={`kpi kpi-saldo ${rr.saldo < 0 ? 'neg' : ''}`}><span className="kpi-label">Saldo · {blockLabel}</span><strong className="kpi-value num">{fmtBRL(rr.saldo)}</strong><span className="kpi-sub">confirmado {fmtBRL(rr.saldoOk)}</span></div>
-              </div>
-              {rr.rendas > 0 && (
-                <div className="res-split" title="Para onde foi o que entrou">
-                  {secs.filter((s) => s.op !== 'soma' && s.t > 0).map((s) => <span key={s.key} style={{ width: `${Math.min(100, (s.t / Math.max(rr.rendas, saidas)) * 100)}%`, background: s.color }} title={`${s.label}: ${fmtBRL(s.t)}`} />)}
-                </div>
-              )}
-              <ul className="res-lines">
-                {secs.map((s) => (
-                  <li key={s.key} style={{ '--sec': s.color }}>
-                    <button onClick={() => setResTab(s.key)}>
-                      <span className="sec-sym">{s.sym}</span>
-                      <span className="res-title"><strong>{s.label}</strong><small>confirmado {fmtBRL(s.ok)}{s.op === 'soma' ? '' : rr.rendas ? ` · ${Math.round((s.t / rr.rendas) * 100)}% das rendas` : ''}</small></span>
-                      <strong className="num res-total">{fmtBRL(s.t)}</strong>
-                      <ChevronRight size={16} className="muted" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : (
-            <>
-              <header className="res-head">
-                <span className="mcard-ico sec-sym">{ativa.sym}</span>
-                <span className="res-title"><strong>{ativa.label} · {blockLabel}</strong><small>{ativa.items.length} item(ns) com valor · confirmado {fmtBRL(ativa.ok)} · falta {fmtBRL(ativa.t - ativa.ok)}</small></span>
-                <strong className="num res-total">{fmtBRL(ativa.t)}</strong>
-                {ativa.key === 'Gastos' && <button className="icon-btn icon-btn-outline sec-card-btn" onClick={() => setCardsOpen(true)} title="Cartões de crédito" aria-label="Cartões de crédito"><CreditCard size={18} /></button>}
-              </header>
-              {ativa.t > 0 && <div className="res-okbar"><span style={{ width: `${Math.round((ativa.ok / ativa.t) * 100)}%` }} /></div>}
-              {ativa.items.length === 0 ? <p className="muted small pad-y">Nada lançado neste período.</p> : (
-                <ul className="rank res-rank">
-                  {ativa.items.map((x) => (
-                    <li key={x.key}>
-                      <div className="rank-top"><span>{x.icone ? <span className="res-ico">{x.icone}</span> : <span className="dot" style={{ background: x.cor }} />}{x.it}{(x.cartoes || x.cartao) && <span className="res-cc" title={x.cartoes ? `No cartão: ${[...x.cartoes].join(', ')}` : 'Fatura do cartão'}><CreditCard size={12} /></span>}</span><span className="num">{fmtBRL(x.v)} <small className="muted">{ativa.t ? Math.round((x.v / ativa.t) * 100) : 0}%</small></span></div>
-                      <div className="rank-bar"><span style={{ width: `${(Math.max(0, x.v) / ativa.max) * 100}%`, background: x.cor }} /></div>
-                      {x.subs && Object.keys(x.subs).length > 0 && <small className="res-subs">{Object.entries(x.subs).sort((a, b) => b[1] - a[1]).map(([n, v]) => `${n} ${fmtBRL(v)}`).join(' · ')}</small>}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {ativa.key === 'Gastos' && cartoesNoPeriodo.length > 0 && (
-                <div className="res-cards">
-                  <span className="field-label">Faturas dos cartões no período</span>
-                  {cartoesNoPeriodo.map(({ c, v }) => (
-                    <button key={c.id} className="res-card-line" style={{ '--cc': c.cor || '#8B5CF6' }} onClick={() => setCardOpen({ id: c.id, inicio: { y: ano, m: shown[0].p.mes } })}>
-                      <CreditCard size={15} /><span>{c.nome}</span><strong className="num">{fmtBRL(v)}</strong>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
-        </div>
+        {rr.rendas > 0 && (
+          <div className="res-split" title="Para onde foi o que entrou">
+            {secs.filter((s) => s.op !== 'soma' && s.t > 0).map((s) => <span key={s.key} style={{ width: `${Math.min(100, (s.t / Math.max(rr.rendas, saidas)) * 100)}%`, background: s.color }} title={`${s.label}: ${fmtBRL(s.t)}`} />)}
+          </div>
+        )}
+        <ul className="res-lines res-acc">
+          {secs.map((s) => {
+            const open = aberto === s.key;
+            return (
+              <li key={s.key} className={open ? 'open' : ''} style={{ '--sec': s.color }}>
+                <button onClick={() => setResTab(open ? 'geral' : s.key)} aria-expanded={open}>
+                  <span className="sec-sym">{s.sym}</span>
+                  <span className="res-title"><strong>{s.label}</strong><small>confirmado {fmtBRL(s.ok)}{s.op === 'soma' ? '' : rr.rendas ? ` · ${Math.round((s.t / rr.rendas) * 100)}% das rendas` : ''}</small></span>
+                  <strong className="num res-total">{fmtBRL(s.t)}</strong>
+                  <ChevronDown size={18} className={`muted res-chev ${open ? 'rot' : ''}`} />
+                </button>
+                {open && detalhe(s)}
+              </li>
+            );
+          })}
+        </ul>
       </div>
     );
   };
@@ -1166,8 +1169,9 @@ export default function Planilha() {
     return (
       <div className="page">
         {abaTabs}
-        <div className="folder-panel cards-panel">{renderCartoes()}</div>
+        {renderCartoes()}
         {cardSheets()}
+        <button className="fab show-sm" onClick={() => (settings.cartoes.length ? setCompraEdit({ card: settings.cartoes[0] }) : setNewCard(true))} aria-label="Lançar compra"><Plus size={26} /></button>
       </div>
     );
   }
@@ -1182,6 +1186,7 @@ export default function Planilha() {
         </div>
         {renderResumo()}
         {cardSheets()}
+        <button className="fab show-sm" onClick={() => { setAba('planilha'); setAddItem({ tipo: 'Gastos' }); }} aria-label="Adicionar"><Plus size={26} /></button>
       </div>
     );
   }
@@ -1205,8 +1210,8 @@ export default function Planilha() {
         <Stepper wide={view !== 'ano'} label={blockLabel} onPrev={() => stepBlock(-1)} onNext={() => stepBlock(1)} onLabelClick={view === 'mes' ? goToday : blockToday} />
         <div className="toolbar-end">
           {zoomCtl}
-          <button className="btn btn-ghost" onClick={enterFocus} title="Mostrar só a tabela, ocupando a tela inteira"><Maximize2 size={16} /><span className="hide-sm">Tela cheia</span></button>
-          <button className="btn btn-ghost hide-sm" onClick={() => setConfigOpen(true)}><SlidersHorizontal size={16} /> Personalizar</button>
+          <button className="icon-btn icon-btn-outline" onClick={enterFocus} title="Tela cheia: só a tabela" aria-label="Tela cheia"><Maximize2 size={16} /></button>
+          <button className="icon-btn icon-btn-outline hide-sm" onClick={() => setConfigOpen(true)} title="Personalizar a planilha" aria-label="Personalizar"><SlidersHorizontal size={16} /></button>
           <button className="btn btn-primary hide-sm" onClick={() => setAddItem({ tipo: 'Gastos' })}><Plus size={16} /> Item</button>
           <button className="icon-btn icon-btn-outline" onClick={() => setMoreOpen(true)} aria-label="Mais opções"><MoreHorizontal size={18} /></button>
         </div>
@@ -1246,7 +1251,6 @@ export default function Planilha() {
           {sections.map((s) => {
             const items = categorias[s.key] || [];
             if (!items.length && s.custom) return null;
-            const t = total(cur.key, items);
             const falta = total(cur.key, items, 'pendentes');
             const doneCount = items.filter((it) => isChecked(cur.key, it)).length;
             const isCol = isCollapsed(s.key);
@@ -1257,13 +1261,12 @@ export default function Planilha() {
                     <span className="mcard-ico sec-sym">{s.sym}</span>
                     <span className="mcard-name">{s.label}<small>{doneCount}/{items.length} {s.feito}{doneCount === 1 ? '' : 's'}</small></span>
                   </button>
-                  <strong className="num">{fmtBRL(t + (s.key === 'Rendas' && settings.remanescente ? carry[pIdx] : 0))}</strong>
-                  {s.key === 'Gastos' && <button className="icon-btn sm sec-card-btn" onClick={() => setCardsOpen(true)} title="Cartões de crédito" aria-label="Cartões de crédito"><CreditCard size={16} /></button>}
+                  <span className="mcard-tot num">{totCell([cur.key], items)}</span>
                   <button className="icon-btn sm" onClick={() => setSectionSheet(s.key)} aria-label={`Opções de ${s.label}`}><MoreHorizontal size={16} /></button>
                 </header>
                 {!isCol && (
                   <ul className="mlist">
-                    {s.key === 'Rendas' && settings.remanescente && (
+                    {s.key === 'Rendas' && REMANESCENTE && (
                       <li className="mrow carry-row"><span className="mcheck on"><Undo2 size={13} /></span><span className="mname"><span>Saldo anterior</span><small>Confirmado dos períodos anteriores</small></span><strong className="num minput-static">{fmtBRL(carry[pIdx])}</strong></li>
                     )}
                     {items.map((it) => {
@@ -1341,7 +1344,6 @@ export default function Planilha() {
                           <button className="sec-toggle" onClick={() => toggleCollapsed(s.key)} aria-expanded={!isCol}>
                             {isCol ? <ChevronRight size={16} /> : <ChevronDown size={16} />}<span className="sec-sym">{s.sym}</span><span>{s.label}</span><span className="count">{items.length}</span>
                           </button>
-                          {s.key === 'Gastos' && <button className="icon-btn sm sec-card-btn" onClick={() => setCardsOpen(true)} title="Cartões de crédito" aria-label="Cartões de crédito"><CreditCard size={16} /></button>}
                           <button className="icon-btn sm" onClick={() => setSectionSheet(s.key)} aria-label={`Opções de ${s.label}`}><MoreHorizontal size={16} /></button>
                         </div>
                       </td>
@@ -1353,7 +1355,7 @@ export default function Planilha() {
                         </div>
                       </td>
                     </tr>
-                    {!isCol && s.key === 'Rendas' && settings.remanescente && (
+                    {!isCol && s.key === 'Rendas' && REMANESCENTE && (
                       <tr className="item-row carry">
                         <td className="sticky-col"><div className="item-cell"><Undo2 size={14} className="muted" /><span className="item-name static">Saldo anterior</span></div></td>
                         {shown.map(({ p, i }) => <td key={p.key} className={`num ${carry[i] < 0 ? 'neg' : ''}`}>{fm(carry[i])}</td>)}
@@ -1394,34 +1396,18 @@ export default function Planilha() {
                     {!isCol && items.length === 0 && (
                       <tr className="item-row empty-row"><td className="sticky-col"><button className="link-add" onClick={() => setAddItem({ tipo: s.key })}><Plus size={14} /> Adicionar item</button></td><td colSpan={NC + (single ? 0 : 1)} /></tr>
                     )}
-                    <tr className="total-row" style={{ '--sec': s.color }} onClick={() => setShowFalta((f) => ({ ...f, [s.key]: !f[s.key] }))} title="Mostrar/ocultar quanto já foi confirmado e quanto falta">
-                      <td className="sticky-col"><span className="total-label">Total {s.label}{quinz ? ' na quinzena' : ''} <ChevronDown size={14} className={showFalta[s.key] ? 'rot' : ''} /></span></td>
-                      {shown.map(({ p }) => <td key={p.key} className="num">{fm(total(p.key, items))}</td>)}
-                      <td className="col-total num">{fm(shown.reduce((a, { p }) => a + total(p.key, items), 0))}</td>
+                    {/* Totais: previsto = tudo o que está lançado nas células · confirmado = só as células com check */}
+                    <tr className="total-row tot2-row" style={{ '--sec': s.color }}>
+                      <td className="sticky-col"><span className="total-label">Total {s.label}<small>{quinz ? 'na quinzena · ' : ''}previsto · ✓ confirmado</small></span></td>
+                      {shown.map(({ p }) => <td key={p.key} className="num tot2">{totCell([p.key], items)}</td>)}
+                      <td className="col-total num tot2">{totCell(shown.map(({ p }) => p.key), items)}</td>
                     </tr>
                     {quinz && NC > 2 && (
-                      <tr className="total-row month-row" style={{ '--sec': s.color }}>
-                        <td className="sticky-col"><span className="total-label">Total {s.label} no mês</span></td>
-                        {shownMonths.map((m, k) => {
-                          const pks = shown.filter(({ p }) => p.mes === blockStart + k).map(({ p }) => p.key);
-                          return <td key={m} colSpan={2} className="num month-cell">{fm(pks.reduce((a, pk) => a + total(pk, items), 0))}</td>;
-                        })}
-                        <td className="col-total num">{fm(shown.reduce((a, { p }) => a + total(p.key, items), 0))}</td>
+                      <tr className="total-row month-row tot2-row" style={{ '--sec': s.color }}>
+                        <td className="sticky-col"><span className="total-label">No mês<small>previsto · ✓ confirmado</small></span></td>
+                        {shownMonths.map((m, k) => <td key={m} colSpan={2} className="num month-cell tot2">{totCell(shown.filter(({ p }) => p.mes === blockStart + k).map(({ p }) => p.key), items)}</td>)}
+                        <td className="col-total num" />
                       </tr>
-                    )}
-                    {showFalta[s.key] && (
-                      <>
-                        <tr className="falta-row ok-row" style={{ '--sec': s.color }}>
-                          <td className="sticky-col">Já confirmado</td>
-                          {shown.map(({ p }) => <td key={p.key} className="num">{fm(total(p.key, items, 'validados'))}</td>)}
-                          <td className="col-total num">{fm(shown.reduce((a, { p }) => a + total(p.key, items, 'validados'), 0))}</td>
-                        </tr>
-                        <tr className="falta-row" style={{ '--sec': s.color }}>
-                          <td className="sticky-col">Falta confirmar</td>
-                          {shown.map(({ p }) => <td key={p.key} className="num">{fm(total(p.key, items, 'pendentes'))}</td>)}
-                          <td className="col-total num">{fm(shown.reduce((a, { p }) => a + total(p.key, items, 'pendentes'), 0))}</td>
-                        </tr>
-                      </>
                     )}
                     <tr className="gap-row"><td className="sticky-col" /><td colSpan={NC + (single ? 0 : 1)} /></tr>
                   </Fragment>
@@ -1429,23 +1415,33 @@ export default function Planilha() {
               })}
             </tbody>
             <tfoot>
+              {/* Saldo: positivo em verde com +, negativo em vermelho com −. Por mês no fim; ao abrir, por quinzena e o confirmado acima. */}
               {showSaldoExtra && (
                 <>
-                  <tr className="saldo-row saldo-sub" style={{ '--b': '88px' }}>
-                    <td className="sticky-col">Saldo confirmado</td>
+                  <tr className="saldo-row saldo-sub" style={{ '--b': quinz && NC > 2 ? '92px' : '48px' }}>
+                    <td className="sticky-col"><span className="total-label">Saldo confirmado</span></td>
                     {shown.map(({ p, i }) => <SaldoTd fm={fm} key={p.key} v={saldo(i, 'validados')} />)}
-                    <td className="col-total" />
+                    <SaldoTd fm={fm} v={shown.reduce((a, { p }) => a + ownSaldoIn(anoKey, p.key, 'validados'), 0)} total />
                   </tr>
-                  <tr className="saldo-row saldo-sub" style={{ '--b': '44px' }}>
-                    <td className="sticky-col">{allItemNames.some((it) => settings.itens?.[it]?.reserva) ? 'Reservar p/ próximo' : 'Saldo acumulado'}</td>
-                    {shown.map(({ p, i }) => (allItemNames.some((it) => settings.itens?.[it]?.reserva) ? <td key={p.key} className="num">{fm(reservaPara(i))}</td> : <SaldoTd fm={fm} key={p.key} v={saldoAcumulado(i)} />))}
-                    <td className="col-total" />
-                  </tr>
+                  {quinz && NC > 2 && (
+                    <tr className="saldo-row saldo-sub" style={{ '--b': '48px' }}>
+                      <td className="sticky-col"><span className="total-label">Saldo da quinzena</span></td>
+                      {shown.map(({ p, i }) => <SaldoTd fm={fm} key={p.key} v={saldo(i)} />)}
+                      <td className="col-total" />
+                    </tr>
+                  )}
                 </>
               )}
-              <tr className="saldo-row" style={{ '--b': '0px' }} onClick={() => setShowSaldoExtra((x) => !x)} title="Mostrar saldo confirmado e acumulado">
-                <td className="sticky-col"><span className="total-label">Saldo {view === 'mes' ? (quinz ? 'por quinzena' : '') : quinz ? 'da quinzena' : 'do mês'} <ChevronDown size={14} className={showSaldoExtra ? '' : 'rot'} /></span></td>
-                {shown.map(({ p, i }) => <SaldoTd fm={fm} key={p.key} v={saldo(i)} />)}
+              <tr className="saldo-row saldo-main" style={{ '--b': '0px' }} onClick={() => setShowSaldoExtra((x) => !x)} title={quinz ? 'Ver o saldo de cada quinzena e o confirmado' : 'Ver o saldo confirmado'}>
+                <td className="sticky-col"><span className="total-label">{view === 'mes' && !quinz ? 'Saldo' : 'Saldo do mês'} <ChevronDown size={14} className={showSaldoExtra ? '' : 'rot'} /></span></td>
+                {quinz && NC > 2
+                  ? shownMonths.map((m, k) => {
+                    const v = shown.filter(({ p }) => p.mes === blockStart + k).reduce((a, { i }) => a + saldo(i), 0);
+                    return <SaldoTd fm={fm} key={m} v={v} span={2} />;
+                  })
+                  : quinz && view === 'mes'
+                    ? <SaldoTd fm={fm} v={shown.reduce((a, { i }) => a + saldo(i), 0)} span={2} />
+                    : shown.map(({ p, i }) => <SaldoTd fm={fm} key={p.key} v={saldo(i)} />)}
                 <SaldoTd fm={fm} v={shown.reduce((a, { p }) => a + ownSaldoIn(anoKey, p.key), 0)} total />
               </tr>
             </tfoot>
@@ -1456,7 +1452,7 @@ export default function Planilha() {
         <p className="table-hint">Enter/↓ desce · ↑ sobe · botão direito na célula: anotação, cor e parcelamento · clique no nome para editar o item · clique nos totais para ver o que falta</p>
       )}
 
-      {view === 'mes' && <button className="fab show-sm" onClick={() => setAddItem({ tipo: 'Gastos' })} aria-label="Adicionar item"><Plus size={26} /></button>}
+      <button className="fab show-sm" onClick={() => (aba === 'cartoes' ? setCompraEdit({ card: settings.cartoes[0] }) : setAddItem({ tipo: 'Gastos' }))} aria-label="Adicionar"><Plus size={26} /></button>
 
       {selection && (
         <div className="select-bar">
@@ -1474,18 +1470,18 @@ export default function Planilha() {
 
       <Sheet open={moreOpen} onClose={() => setMoreOpen(false)} title="Planilha" subtitle={`Ano ${ano}`} size="sm">
         <ActionList actions={[
-          { icon: <Plus size={18} />, label: 'Novo item', onClick: () => { setMoreOpen(false); setAddItem({ tipo: 'Gastos' }); } },
-          { icon: <CreditCard size={18} />, label: 'Novo cartão de crédito', hint: 'Lance as compras e a fatura entra na planilha', onClick: () => { setMoreOpen(false); setNewCard(true); } },
-          { icon: <FolderPlus size={18} />, label: 'Nova categoria', hint: 'Ex: Viagem, Pets, Carro', onClick: () => { setMoreOpen(false); setCatSheet({}); } },
-          { icon: <SlidersHorizontal size={18} />, label: 'Personalizar planilha', hint: 'Quinzenas, saldo anterior, cartões', onClick: () => { setMoreOpen(false); setConfigOpen(true); } },
+          { icon: <Plus size={18} />, label: 'Novo item', onClick: () => viaMenu(() => setMoreOpen(true), () => { setMoreOpen(false); setAddItem({ tipo: 'Gastos' }); }) },
+          { icon: <CreditCard size={18} />, label: 'Novo cartão de crédito', hint: 'Lance as compras e a fatura entra na planilha', onClick: () => viaMenu(() => setMoreOpen(true), () => { setMoreOpen(false); setNewCard(true); }) },
+          { icon: <FolderPlus size={18} />, label: 'Nova categoria', hint: 'Ex: Viagem, Pets, Carro', onClick: () => viaMenu(() => setMoreOpen(true), () => { setMoreOpen(false); setCatSheet({}); }) },
+          { icon: <SlidersHorizontal size={18} />, label: 'Personalizar planilha', hint: 'Quinzenas, saldo anterior, cartões', onClick: () => viaMenu(() => setMoreOpen(true), () => { setMoreOpen(false); setConfigOpen(true); }) },
           { icon: <Copy size={18} />, label: `Copiar valores para ${cur.long}`, hint: `Preenche só o que está vazio, usando ${pIdx === 0 ? 'o fim do ano anterior' : periods[pIdx - 1].short}`, onClick: () => { setMoreOpen(false); copyPrev(); } },
           { icon: <Download size={18} />, label: 'Exportar CSV', hint: 'Abre no Excel / Google Sheets', onClick: exportCSV },
         ]} />
       </Sheet>
 
-      {configOpen && <ConfigSheet settings={settings} onClose={() => setConfigOpen(false)} onPeriodo={switchPeriodo}
+      {configOpen && <ConfigSheet settings={settings} onClose={() => { setConfigOpen(false); voltar(); }} onPeriodo={switchPeriodo}
         onVisao={(v) => { update('settings', (st) => ({ ...st, visao: v })); setView(v); }}
-        onRemanescente={(v) => update('settings', (s) => ({ ...s, remanescente: v }))} onSaveCard={saveCard} onDeleteCard={deleteCard} />}
+        onSaveCard={saveCard} onDeleteCard={deleteCard} />}
 
       {sectionSheet && (() => {
         const s = sectionOf(sectionSheet);
@@ -1493,9 +1489,9 @@ export default function Planilha() {
         return (
           <Sheet open onClose={() => setSectionSheet(null)} title={s.label} subtitle="Categoria" size="sm">
             <ActionList actions={[
-              { icon: <Plus size={18} />, label: 'Adicionar item aqui', onClick: () => { setSectionSheet(null); setAddItem({ tipo: s.key }); } },
+              { icon: <Plus size={18} />, label: 'Adicionar item aqui', onClick: () => viaMenu(() => setSectionSheet(s.key), () => { setSectionSheet(null); setAddItem({ tipo: s.key }); }) },
               { icon: <SquareCheck size={18} />, label: 'Selecionar itens', hint: 'Para agrupar, desagrupar ou excluir vários', disabled: !(categorias[s.key] || []).length, onClick: () => { setSectionSheet(null); setSelection({ tipo: s.key, items: [] }); if (view === 'mes') setView('ano'); } },
-              s.custom && { icon: <Pencil size={18} />, label: 'Editar categoria', hint: 'Nome, cor e tipo', onClick: () => { setSectionSheet(null); setCatSheet({ edit: s.key }); } },
+              s.custom && { icon: <Pencil size={18} />, label: 'Editar categoria', hint: 'Nome, cor e tipo', onClick: () => viaMenu(() => setSectionSheet(s.key), () => { setSectionSheet(null); setCatSheet({ edit: s.key }); }) },
               s.custom && { icon: <Trash2 size={18} />, label: 'Excluir categoria', danger: true, onClick: () => { setSectionSheet(null); deleteCategory(s.key); } },
             ]} />
           </Sheet>
@@ -1504,10 +1500,10 @@ export default function Planilha() {
 
       {cardSheets()}
       {addItem && <AddItemSheet initialTipo={addItem.tipo} sections={sections} periodLabel={cur.short} nameTaken={nameTaken} cartoes={settings.cartoes}
-        onClose={() => setAddItem(null)} onSave={(v) => { addNewItem(v); setAddItem(null); }} />}
+        onClose={() => { setAddItem(null); voltar(); }} onSave={(v) => { feito(); addNewItem(v); setAddItem(null); }} />}
 
-      {catSheet && <CategorySheet edit={catSheet.edit} cfg={catSheet.edit ? cfgs[catSheet.edit] : null} onClose={() => setCatSheet(null)}
-        onSave={(v) => saveCategory(v, catSheet.edit)} onDelete={() => deleteCategory(catSheet.edit)} />}
+      {catSheet && <CategorySheet edit={catSheet.edit} cfg={catSheet.edit ? cfgs[catSheet.edit] : null} onClose={() => { setCatSheet(null); voltar(); }}
+        onSave={(v) => { feito(); saveCategory(v, catSheet.edit); }} onDelete={() => { feito(); deleteCategory(catSheet.edit); }} />}
 
       {itemSheet && (
         <ItemSheet key={itemSheet.item} {...itemSheet} sections={sections} color={itemColors[itemSheet.tipo]?.[itemSheet.item]} list={categorias[itemSheet.tipo] || []}
@@ -1550,8 +1546,10 @@ export default function Planilha() {
 }
 
 // ---------- Componentes de apoio ----------
-function SaldoTd({ v, total, fm = fmtBRL }) {
-  return <td className={`num ${total ? 'col-total' : ''} ${v < 0 ? 'neg' : v > 0 ? 'pos' : 'zero'}`}>{fm(v)}</td>;
+// Valor com sinal: + verde quando sobra, − vermelho quando falta
+function SaldoTd({ v, total, fm = fmtBRL, span }) {
+  const r = Math.round((v || 0) * 100) / 100;
+  return <td colSpan={span} className={`num saldo-val ${total ? 'col-total' : ''} ${r < 0 ? 'neg' : r > 0 ? 'pos' : 'zero'}`}>{r > 0 ? '+ ' : r < 0 ? '− ' : ''}{fm(Math.abs(r))}</td>;
 }
 
 function moveFocus(e, dir) {
@@ -1776,7 +1774,7 @@ function CellSheet({ item, period, ano, sec, value, real, checked, note, fmt, on
   );
 }
 
-function ConfigSheet({ settings, onClose, onPeriodo, onVisao, onRemanescente, onSaveCard, onDeleteCard }) {
+function ConfigSheet({ settings, onClose, onPeriodo, onVisao, onSaveCard, onDeleteCard }) {
   const [editCard, setEditCard] = useState(null);
   return (
     <Sheet open onClose={onClose} title="Personalizar planilha" subtitle="Só para você" size="md">
@@ -1787,10 +1785,6 @@ function ConfigSheet({ settings, onClose, onPeriodo, onVisao, onRemanescente, on
         <Field label="Lançamentos" hint="Quinzenal: cada mês tem 1ª e 2ª quinzena, cada uma com seu “confirmado”.">
           <Segmented full value={settings.periodo} onChange={onPeriodo} options={[{ value: 'mensal', label: 'Mensais' }, { value: 'quinzenal', label: 'Quinzenais' }]} />
         </Field>
-        <button type="button" className={`toggle-row ${settings.remanescente ? 'on' : ''}`} style={{ '--sec': 'var(--brand)' }} onClick={() => onRemanescente(!settings.remanescente)}>
-          <span className="mcheck">{settings.remanescente && <Check size={14} strokeWidth={3.5} />}</span>
-          <span className="toggle-text"><strong>Levar o saldo para o próximo período</strong><small>O saldo confirmado entra como “Saldo anterior” nas rendas do período seguinte (como o seu “Remanescente”).</small></span>
-        </button>
         <div className="field">
           <span className="field-label">Cartões de crédito</span>
           <span className="field-hint">Cada cartão vira um item de fatura em Despesas. Contas marcadas como “pagas no cartão” aparecem na planilha, mas não descontam duas vezes do saldo.</span>

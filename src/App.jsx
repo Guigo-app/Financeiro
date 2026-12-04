@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import OneSignal from 'react-onesignal';
-import { Camera, PanelLeftClose, PanelLeftOpen, Table2, Users, CalendarDays, ChartColumn, Cloud, CloudOff, LoaderCircle, Palette, UserRound, Bell, LogOut, RefreshCw, Check } from 'lucide-react';
+import { Camera, PanelLeftClose, PanelLeftOpen, Table2, Users, CalendarDays, ChartColumn, Cloud, CloudOff, LoaderCircle, Palette, UserRound, Bell, LogOut, RefreshCw, Check, Plus } from 'lucide-react';
 import { supabase, normalizeUserData, emptyUserData, toRow, readCache, writeCache, clearCache } from './lib/supabase';
 import { applyTheme, parseTheme, serializeTheme, TEMAS_APP, MODOS } from './lib/theme';
 import { AppCtx } from './lib/store';
@@ -356,6 +356,12 @@ function Shell({ session, setSession, onLogout }) {
               </nav>
             )}
             {syncPill()}
+            {/* celular: o "+" de cada tela fica aqui em cima, sem cobrir o conteúdo */}
+            {tab !== 'graficos' && (
+              <button className="topbar-add show-sm" onClick={() => document.querySelector('#main .fab')?.click()} aria-label="Adicionar" title="Adicionar">
+                <Plus size={22} strokeWidth={2.6} />
+              </button>
+            )}
           </header>
 
           <main className="main" id="main">
@@ -405,10 +411,10 @@ function Shell({ session, setSession, onLogout }) {
         ]} />
       </Sheet>
 
-      <ThemeSheet open={themeOpen} onClose={() => setThemeOpen(false)} value={data.theme} onChange={(v) => update('theme', v)} />
+      <ThemeSheet open={themeOpen} onClose={() => { setThemeOpen(false); setProfileOpen(true); }} value={data.theme} onChange={(v) => update('theme', v)} />
       {editProfileOpen && (
         <EditProfile session={session} avatar={data.settings?.avatar} onAvatar={(v) => update('settings', (s) => ({ ...s, avatar: v || undefined }))}
-          onClose={() => setEditProfileOpen(false)} onSaved={(s) => { setSession(s); refreshAll(); }} />
+          onClose={() => { setEditProfileOpen(false); setProfileOpen(true); }} onSaved={(s) => { setSession(s); refreshAll(); }} />
       )}
     </AppCtx.Provider>
   );
