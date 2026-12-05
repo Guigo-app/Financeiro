@@ -166,6 +166,11 @@ export function situacaoLimite(card, compras) {
 // O lançamento é o que falta para a fatura dar o valor digitado.
 export const ajusteId = (card, f) => `pl-${card.id}-${f.y}-${f.m}`;
 // "atual" = o que a célula mostra hoje: o ajuste soma só a diferença (funciona também com pagamentos antecipados)
+// A fatura daquele mês já veio de um arquivo importado (ou tem pagamento antecipado registrado)?
+// Nesse caso ela manda na célula do cartão: digitação ou planilha importada não mudam o valor.
+export const faturaImportada = (card, compras, f) => (compras || []).some((c) => c.cartao === card.id && c.fatura && sameFatura(c.fatura, f)
+  && ((isPagamento(c)) || (c.importado && !c.previsao)));
+
 export function comprasComValorDaPlanilha(card, compras, f, valor, atual) {
   const id = ajusteId(card, f);
   const resto = (compras || []).filter((c) => c.id !== id);

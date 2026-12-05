@@ -95,7 +95,6 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
   const matchQ = (e) => !q || `${e.title} ${e.description || ''} ${lab(e).cat.nome} ${lab(e).subName}`.toLowerCase().includes(q.toLowerCase());
   const periodItems = exps.filter((e) => inPeriod(e) && matchQ(e));
   const periodExps = periodItems.filter((e) => !isPayment(e));
-  const periodPays = periodItems.filter(isPayment);
   const shown = periodItems.filter((e) => (!catFilter || (!isPayment(e) && lab(e).key === catFilter)) && (!subFilter || lab(e).subKey === subFilter));
 
   const usedCats = cats.filter((c) => periodExps.some((e) => lab(e).key === c.id));
@@ -108,7 +107,6 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
   const activeCat = catTotals.find((c) => c.id === catFilter);
   const catMax = catTotals[0]?.total || 1;
   const totalGeral = periodExps.reduce((a, e) => a + Number(e.amount), 0);
-  const totalPagos = periodPays.reduce((a, e) => a + Number(e.amount), 0);
   const myShare = (e) => {
     const parts = participantes(e, usernames);
     return parts.some((p) => sameUser(p, loggedUser)) ? Number(e.amount) / parts.length : 0;
@@ -156,7 +154,6 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
         <div className="bh-main">
           <span>{bal > 0.005 ? (members.length === 2 ? `${userName(owedToMe?.from || '')} te deve` : 'Você tem a receber') : bal < -0.005 ? (members.length === 2 ? `Você deve a ${userName(myDebt?.to || '')}` : 'Você deve') : 'Seu saldo'}</span>
           <strong className="num">{Math.abs(bal) > 0.005 ? fmtBRL(Math.abs(bal)) : 'Tudo certo 🎉'}</strong>
-          <small>Saldo considerando todos os lançamentos e pagamentos</small>
         </div>
         {members.length > 2 && transfers.length > 0 && (
           <ul className="transfers">
@@ -174,7 +171,7 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
 
       <div className="filters">
         <Segmented value={period} onChange={(v) => { setPeriod(v); setCatFilter(''); setSubFilter(''); }} options={[
-          { value: 'atual', label: 'Mês atual' }, { value: 'anteriores', label: 'Meses anteriores' }, { value: 'tudo', label: 'Tudo' },
+          { value: 'atual', label: 'Este mês' }, { value: 'anteriores', label: 'Anteriores' }, { value: 'tudo', label: 'Tudo' },
         ]} />
         <div className="search"><Search size={16} /><input placeholder="Buscar…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       </div>
@@ -197,13 +194,12 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
         </div>
       )}
 
-      <div className="contas-layout">
-        <aside className="cat-summary">
+      <div className={`contas-layout ${q.trim() || catFilter ? 'so-lista' : ''}`}>
+        {!(q.trim() || catFilter) && <aside className="cat-summary">
           <h3>Resumo · {periodLabel}</h3>
           <div className="sum-grid">
             <div><small>Total de gastos</small><strong className="num">{fmtBRL(totalGeral)}</strong></div>
             <div><small>Sua parte</small><strong className="num">{fmtBRL(minhaParte)}</strong></div>
-            <div><small>Pagamentos</small><strong className="num">{fmtBRL(totalPagos)}</strong></div>
           </div>
           {catTotals.length > 0 && <span className="field-label sum-sub">Por categoria</span>}
           <ul>
@@ -223,7 +219,7 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
               </li>
             ))}
           </ul>
-        </aside>
+        </aside>}
 
         <div className="contas-main">
           {shown.length === 0 ? (

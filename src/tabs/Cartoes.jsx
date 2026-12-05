@@ -1,6 +1,6 @@
 // Cartões de crédito: detalhe da fatura, lançamento de compras e cadastro do cartão.
 import { useState } from 'react';
-import { CreditCard, Plus, Pencil, Trash2, Tags, Upload, Check, FileText, LoaderCircle, ChevronLeft, ChevronRight } from 'lucide-react';
+import { CreditCard, Plus, Pencil, Trash2, Tags, Upload, Check, FileText, LoaderCircle, ChevronLeft, ChevronRight, Search, HandCoins } from 'lucide-react';
 import { fmtBRL, fmtNum, parseUserMoney, todayISO, fmtDataCurta, uid } from '../lib/utils';
 import { catsOf, catOf, parseCat, encodeCat, labelOf, withCatPatch } from '../lib/expenseCats';
 import { situacaoLimite, pagamentosDaFatura, importarItens, sameFatura, dataNaFatura, faturaAtual, faturaDaCompra, itensDaFatura, faturaLabel, stepFatura, cmpFatura, limiteUsado, catsPessoais, parcelasDa, FREQ_LBL } from '../lib/cards';
@@ -11,7 +11,8 @@ import { linhasDoPdf, lerFaturaTexto, lerFaturaCsv, categoriaAuto, chaveDesc } f
 const pad = (n) => String(n).padStart(2, '0');
 
 // ---------- Detalhe do cartão (fatura por mês) ----------
-export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClose, onSaveCompra, onDeleteCompra, onSaveCats, onSaveCard, onDeleteCard, onImport }) {
+export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClose, onSaveCompra, onDeleteCompra, onSaveCats, onSaveCard, onDeleteCard, onImport, onPagamento }) {
+  const [busca, setBusca] = useState('');
   const atual = faturaAtual(card);
   const [fat, setFat] = useState(inicio || atual);
   const [compraSheet, setCompraSheet] = useState(null); // {} | { compra }
@@ -37,7 +38,9 @@ export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClos
   itens.forEach((x) => { const l = lab(x); porCat[l.key] = porCat[l.key] || { ...l.cat, key: l.key, total: 0 }; porCat[l.key].total += x.valor; });
   const catTotals = Object.values(porCat).sort((a, b) => b.total - a.total);
   const catMax = catTotals[0]?.total || 1;
-  const shown = catFilter ? itens.filter((x) => lab(x).key === catFilter) : itens;
+  const qb = busca.trim().toLowerCase();
+  const shown = itens.filter((x) => (!catFilter || lab(x).key === catFilter) && (!qb || `${x.compra.titulo || ''} ${x.compra.descOriginal || ''} ${lab(x).cat.nome} ${lab(x).subName || ''} ${x.compra.obs || ''}`.toLowerCase().includes(qb)));
+  const pagsFat = pagamentosDaFatura(card, compras, fat).sort((a, b) => a.data.localeCompare(b.data));
 
   return (
     <Sheet open onClose={onClose} title={card.nome} subtitle="Cartão de crédito" size="lg"
@@ -54,7 +57,7 @@ export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClos
           <div className="cc-hero" style={{ '--cc': card.cor || '#8B5CF6' }}>
             <div className="cc-top"><CreditCard size={18} /><strong>{card.nome}</strong>{(card.fechamento || card.vencimento) && <small>fecha dia {card.fechamento || '—'} · vence dia {card.vencimento || '—'}</small>}</div>
             <div className="cc-hero-mid">
-              <span>Fatura de {faturaLabel(fat, true)} <em className={`cc-status st-${status.toLowerCase()}`}>{status}</em></span>
+              <span className="cc-hero-fat">Fatura de {faturaLabel(fat, true)}<em className={`cc-status cc-status-big st-${status.toLowerCase()}`}>{status}</em></span>
               <strong className="num">{fmtBRL(total)}</strong>
               <small>{venc ? `Vence em ${pad(venc)}/${pad(fat.m + 1)}/${fat.y}` : 'Defina o dia de vencimento no cartão'}{itens.length ? ` · ${itens.length} lançamento(s)` : ''}</small>
               {pagos > 0 && <small className="cc-pagos">💸 Pago antecipado {fmtBRL(pagos)} · no vencimento {fmtBRL(total - pagos)}</small>}
@@ -67,7 +70,7 @@ export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClos
 
           <div className="cc-nav">
             <Stepper wide label={faturaLabel(fat, true)} onPrev={() => { setFat(stepFatura(fat, -1)); setCatFilter(''); }} onNext={() => { setFat(stepFatura(fat, 1)); setCatFilter(''); }} onLabelClick={() => setFat(atual)} />
-            {cmpFatura(fat, atual) !== 0 && <button className="btn btn-ghost btn-sm" onClick={() => setFat(atual)}>Fatura aberta</button>}
+            {onPagamento && <button className="btn btn-ghost btn-sm" onClick={() => onPagamento({ card, fatura: fat })}><HandCoins size={15} /> Pagamento antecipado</button>}
           </div>
 
           {catTotals.length > 0 && (
@@ -91,6 +94,9 @@ export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClos
               text={total ? 'O valor mostrado vem do que foi digitado na planilha.' : undefined}
               action={<button className="btn btn-primary" onClick={() => setCompraSheet({ fatura: fat })}><Plus size={16} /> Lançar nesta fatura</button>} />
           ) : (
+            <>
+            <div className="search cc-busca"><Search size={16} /><input placeholder="Buscar nesta fatura…" value={busca} onChange={(e) => setBusca(e.target.value)} /></div>
+            {shown.length === 0 && <p className="muted small">Nada encontrado nesta fatura.</p>}
             <ul className="exp-list cc-list">
               {shown.map((x) => {
                 const { cat: c, subName } = lab(x);
@@ -113,7 +119,17 @@ export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClos
                   </li>
                 );
               })}
+              {onPagamento && !qb && !catFilter && pagsFat.map((pg) => (
+                <li key={pg.id} className="exp-row pay-row">
+                  <button className="exp-main" onClick={() => onPagamento({ card, fatura: fat, pagamento: pg })}>
+                    <span className="exp-cat" style={{ '--c': '#10B981' }}>💸</span>
+                    <span className="exp-text"><strong>Pagamento antecipado</strong><small>{fmtDataCurta(pg.data)} · entra na planilha no mês do pagamento</small></span>
+                    <span className="exp-amt"><strong className="num pos">−{fmtBRL(pg.valor)}</strong></span>
+                  </button>
+                </li>
+              ))}
             </ul>
+            </>
           )}
           <p className="table-hint">Na planilha entra só o total da fatura, no item “{card.item}”.</p>
         </>

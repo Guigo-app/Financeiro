@@ -2,10 +2,10 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   TrendingUp, TrendingDown, PiggyBank, Plus, MoreHorizontal, ChevronDown, ChevronRight, Check, StickyNote, Pencil, Palette,
   ArrowUp, ArrowDown, Repeat, Trash2, Layers, Ungroup, SquareCheck, FolderPlus, Copy, Download, X, GripVertical, Eraser, Tag,
-  CreditCard, SlidersHorizontal, Target, Maximize2, Minimize2, Paintbrush, Bold, PiggyBank as Reserve, Undo2, Split, Minus, Table2, ChartPie, Upload, Search,
+  CreditCard, SlidersHorizontal, Target, Maximize2, Minimize2, Paintbrush, Bold, PiggyBank as Reserve, Undo2, Split, Minus, Table2, ChartPie, Upload, Search, Wallet,
 } from 'lucide-react';
 import { useApp } from '../lib/store';
-import { MESES, MESES_LONGOS, parseMoney, parseUserMoney, fmtNum, fmtBRL, clone, fmtDataCurta } from '../lib/utils';
+import { MESES, MESES_LONGOS, parseMoney, parseUserMoney, fmtNum, fmtBRL, clone } from '../lib/utils';
 import { labelOf } from '../lib/expenseCats';
 import { periodsOf, isOnCard, PAGAMENTOS } from '../lib/periods';
 
@@ -15,7 +15,8 @@ import { Sheet, ActionList, Field, Segmented, Stepper, ColorSwatches, Empty } fr
 import { useToast, useConfirm, useLongPress } from '../lib/hooks';
 import { PagamentoSheet, CardSheet, CardForm, ImportSheet, CompraSheet } from './Cartoes';
 import { CategoriesSheet } from './Contas';
-import { periodoDaData, situacaoLimite, totaisDoCartao, pagamentosDaFatura, comprasComValorDaPlanilha, catsPessoais, sincronizarFaturas, faturaAtual, periodoDaFatura, faturaLabel, itensDaFatura, stepFatura, FREQ_LBL } from '../lib/cards';
+import { periodoDaData, situacaoLimite, totaisDoCartao, comprasComValorDaPlanilha, catsPessoais, sincronizarFaturas, faturaAtual, periodoDaFatura, faturaLabel, itensDaFatura, stepFatura, FREQ_LBL, faturaImportada } from '../lib/cards';
+import { exportarPlanilha, lerPlanilha } from '../lib/planilhaIO';
 
 const REMANESCENTE = false;
 const sinalBRL = (v) => `${v > 0.004 ? '+ ' : v < -0.004 ? '− ' : ''}${fmtBRL(Math.abs(v))}`;
@@ -77,9 +78,6 @@ export default function Planilha() {
   const [pagEdit, setPagEdit] = useState(null); // { card, fatura, pagamento? }
   // aba Cartões: filtros e edição direta de compras
   const [ccMes, setCcMes] = useState(null); // fatura (mês) escolhida; null = a aberta
-  const [ccCard, setCcCard] = useState('');
-  const [ccCat, setCcCat] = useState('');
-  const [ccQ, setCcQ] = useState('');
   const [compraEdit, setCompraEdit] = useState(null); // { compra?, card, fatura? }
   const [ccCatsOpen, setCcCatsOpen] = useState(null);
   const [resTab, setResTab] = useState('geral'); // aba do Resumo: 'geral' ou a chave da categoria // lista de cartões (botão 💳 em Despesas)
@@ -228,6 +226,18 @@ export default function Planilha() {
     const f = { y: ano, m: mes };
     const n = parseUserMoney(text) || 0;
     const alvoPk = periodoDaFatura(settings, card, mes);
+    if (faturaImportada(card, settings.compras, f)) {
+      // a fatura importada manda: volta a célula para o valor da fatura
+      updateMany((prev) => {
+        const v = sincronizarFaturas(prev.settings, prev.settings, prev.valores);
+        if (!(`${anoKey}|${pk}` in totaisDoCartao(prev.settings, card)) && v[anoKey]?.[pk]?.[item] !== undefined) {
+          const y = { ...v[anoKey] }; const m = { ...y[pk] }; delete m[item]; y[pk] = m; v[anoKey] = y;
+        }
+        return { valores: v };
+      });
+      toast(`A fatura de ${faturaLabel(f, true)} do ${card.nome} veio do arquivo importado. O valor da célula segue a fatura.`);
+      return;
+    }
     updateMany((prev) => {
       const atual = totaisDoCartao(prev.settings, card)[`${anoKey}|${alvoPk}`] || 0; // o que a célula mostrava antes de digitar
       const next = { ...prev.settings, compras: comprasComValorDaPlanilha(card, prev.settings.compras, f, n, atual) };
@@ -243,6 +253,14 @@ export default function Planilha() {
   const toggleCheck = (pk, item) => setYearMonth('checks', pk, item, !isChecked(pk, item));
   // Valor real digitado numa célula confirmada (o previsto/teto continua guardado)
   const commitReal = (pk, item, text) => {
+    const card = cardByInvoice(item);
+    const mesR = periods.find((x) => x.key === pk)?.mes ?? 0;
+    if (card && faturaImportada(card, settings.compras, { y: ano, m: mesR })) {
+      // célula do cartão com fatura importada: o valor é o da fatura
+      if (typeof checks[anoKey]?.[pk]?.[item] === 'string') setYearMonth('checks', pk, item, true);
+      toast(`A fatura de ${faturaLabel({ y: ano, m: mesR }, true)} do ${card.nome} veio do arquivo importado. O valor da célula segue a fatura.`);
+      return false;
+    }
     const n = parseUserMoney(text);
     if (n === null || Math.abs(n - val(pk, item)) < 0.005) return setYearMonth('checks', pk, item, true);
     setYearMonth('checks', pk, item, fmtNum(n));
@@ -531,19 +549,90 @@ export default function Planilha() {
   // fatura que cai num período da planilha (para abrir o detalhe a partir da célula)
   const abrirFatura = (card, p) => setCardOpen({ id: card.id, inicio: { y: ano, m: p.mes } });
 
-  // ---------- Exportar CSV ----------
-  const exportCSV = () => {
-    const f = (n) => n.toFixed(2).replace('.', ',');
-    const rows = [['Categoria', 'Item', ...periods.map((p) => p.short), 'Total']];
-    sections.forEach((s) => (categorias[s.key] || []).forEach((it) => {
-      const vals = periods.map((p) => val(p.key, it));
-      rows.push([s.label, it, ...vals.map(f), f(vals.reduce((a, b) => a + b, 0))]);
-    }));
-    rows.push(['', 'SALDO', ...periods.map((_, i) => f(saldo(i))), '']);
-    const csv = '﻿' + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\n');
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    a.download = `planilha-${ano}.csv`; a.click(); setMoreOpen(false);
+  // ---------- Exportar / importar a planilha (Excel ou CSV) ----------
+  const importRef = useRef(null);
+  const exportarXlsx = async () => {
+    setMoreOpen(false);
+    try {
+      await exportarPlanilha({ sections, categorias, valores, checks, notas, quinzenal: quinz });
+      toast('Planilha exportada (.xlsx). A aba "Dados" traz tudo de volta ao importar.');
+    } catch (e) { console.error(e); toast('Não consegui gerar o arquivo.', { type: 'error' }); }
+  };
+  // Hierarquia da célula do cartão: fatura importada > valor digitado ou da planilha importada
+  const aplicarImportacao = (linhas) => {
+    const quinzMode = settings.periodo === 'quinzenal';
+    const alvo = new Map();
+    linhas.forEach((l) => {
+      const pk = quinzMode ? `${MESES[l.m]}.${l.q || 1}` : MESES[l.m];
+      const k = `${l.ano}|${pk}|${l.item}`;
+      const a = alvo.get(k);
+      if (!a) { alvo.set(k, { ...l, pk }); return; }
+      // quinzenas importadas numa planilha mensal: soma no mês
+      const soma = (x, y) => (x === null && y === null ? null : (x || 0) + (y || 0));
+      a.real = a.confirmado || l.confirmado ? soma(a.real ?? a.previsto, l.real ?? l.previsto) : null;
+      a.previsto = soma(a.previsto, l.previsto);
+      a.confirmado = a.confirmado === false || l.confirmado === false ? false : a.confirmado && l.confirmado ? true : null;
+      a.nota = [a.nota, l.nota].filter(Boolean).join(' · ') || a.nota;
+    });
+    const stats = { valores: 0, novos: 0, mantidas: 0, anos: new Set() };
+    const snap = snapshot();
+    updateMany((prev) => {
+      const cats = clone(prev.categorias);
+      const vals = clone(prev.valores || {});
+      const chk = clone(prev.checks || {});
+      const nts = clone(prev.notas || {});
+      let compras = [...(prev.settings.compras || [])];
+      const secPorNome = { rendas: 'Rendas', renda: 'Rendas', despesas: 'Gastos', despesa: 'Gastos', gastos: 'Gastos', investimentos: 'Investimentos', investimento: 'Investimentos' };
+      Object.keys(prev.custom_categories || {}).forEach((n) => { secPorNome[n.toLowerCase()] = n; });
+      const acha = (item) => {
+        for (const [sec, list] of Object.entries(cats)) if ((list || []).includes(item)) return { sec, nome: item }; // nome exato primeiro
+        for (const [sec, list] of Object.entries(cats)) { const n = (list || []).find((x) => x.toLowerCase() === item.toLowerCase()); if (n) return { sec, nome: n }; }
+        return null;
+      };
+      const put = (obj, ak, pk, item, v) => { obj[ak] = obj[ak] || {}; obj[ak][pk] = obj[ak][pk] || {}; if (v === undefined) delete obj[ak][pk][item]; else obj[ak][pk][item] = v; };
+      alvo.forEach((l) => {
+        let ex = acha(l.item);
+        if (!ex) {
+          const sec = secPorNome[(l.categoria || '').toLowerCase()] || 'Gastos';
+          cats[sec] = [...(cats[sec] || []), l.item];
+          ex = { sec, nome: l.item }; stats.novos += 1;
+        }
+        const ak = `ano_${l.ano}`; const item = ex.nome;
+        stats.anos.add(l.ano);
+        const card = prev.settings.cartoes.find((c) => c.item === item);
+        if (l.previsto !== null) {
+          if (card) {
+            const f = { y: l.ano, m: l.m };
+            if (faturaImportada(card, compras, f)) stats.mantidas += 1;
+            else {
+              const st = { ...prev.settings, compras };
+              const atual = totaisDoCartao(st, card)[`${ak}|${periodoDaFatura(st, card, l.m)}`] || 0;
+              compras = comprasComValorDaPlanilha(card, compras, f, l.previsto, atual);
+              stats.valores += 1;
+            }
+          } else { put(vals, ak, l.pk, item, l.previsto ? fmtNum(l.previsto) : undefined); stats.valores += 1; }
+        }
+        if (l.confirmado === true) put(chk, ak, l.pk, item, l.real !== null && l.previsto !== null && Math.abs(l.real - l.previsto) > 0.005 ? fmtNum(l.real) : true);
+        else if (l.confirmado === false) put(chk, ak, l.pk, item, undefined);
+        if (l.nota !== null && l.nota !== undefined) put(nts, ak, l.pk, item, l.nota || undefined);
+      });
+      const nextSettings = { ...prev.settings, compras };
+      return { categorias: cats, checks: chk, notas: nts, settings: nextSettings, valores: sincronizarFaturas(prev.settings, nextSettings, vals) };
+    });
+    const anosTxt = [...stats.anos].sort().join(', ');
+    toast(`Importado: ${stats.valores} valor(es) em ${anosTxt || '—'}${stats.novos ? ` · ${stats.novos} item(ns) novo(s)` : ''}${stats.mantidas ? ` · ${stats.mantidas} fatura(s) importada(s) mantida(s)` : ''}.`, { action: { label: 'Desfazer', onClick: () => restore(snap) } });
+  };
+  const importarArquivo = async (file) => {
+    if (!file) return;
+    try {
+      const { linhas, fonte } = await lerPlanilha(file, ano);
+      if (!linhas.length) { toast('Não encontrei valores nesse arquivo. Use o modelo exportado pelo app (aba "Dados") ou uma tabela com as colunas Categoria, Item e os meses.', { type: 'error' }); return; }
+      const anos = [...new Set(linhas.map((l) => l.ano))].sort().join(', ');
+      const itens = new Set(linhas.map((l) => l.item.toLowerCase())).size;
+      const ok = await confirm({ title: 'Importar esta planilha?', confirmLabel: 'Importar',
+        message: `${linhas.length} célula(s) de ${itens} item(ns) em ${anos} (lido da ${fonte}). Os valores do arquivo substituem os da planilha nessas células. Nas células de cartão, a fatura importada continua mandando. Dá para desfazer em seguida.` });
+      if (ok) aplicarImportacao(linhas);
+    } catch (e) { console.error(e); toast('Não consegui ler esse arquivo. Envie um .xlsx ou .csv.', { type: 'error' }); }
   };
 
   const totalItems = allItemNames.length;
@@ -553,7 +642,10 @@ export default function Planilha() {
   // ---------- Resumo ----------
   const resumo = (idxs) => {
     const sum = (key, filtro) => idxs.reduce((a, i) => a + total(periods[i].key, categorias[key], filtro), 0);
+    const falta = (items) => idxs.some((i) => (items || []).some((it) => !isOnCard(settings, it) && !isChecked(periods[i].key, it) && val(periods[i].key, it)));
     return {
+      rendasF: falta(categorias.Rendas), gastosF: falta(categorias.Gastos), investF: falta(categorias.Investimentos),
+      saldoF: falta(sections.flatMap((x) => categorias[x.key] || [])),
       rendas: sum('Rendas'), rendasOk: sum('Rendas', 'validados'),
       gastos: sum('Gastos'), gastosOk: sum('Gastos', 'validados'),
       invest: sum('Investimentos'), investOk: sum('Investimentos', 'validados'),
@@ -643,7 +735,8 @@ export default function Planilha() {
   const cellProps = (s, item, p, i) => ({
     value: isChecked(p.key, item) ? realRaw(p.key, item) : raw(p.key, item), checked: isChecked(p.key, item),
     // confirmado: em cima o valor real, embaixo (cinza) o previsto
-    teto: '', // o previsto aparece só nos totais onCommitReal: (t) => commitReal(p.key, item, t), note: nota(p.key, item), tint: itemColors[s.key]?.[item],
+    teto: '', // o previsto aparece só nos totais
+    onCommitReal: (t) => commitReal(p.key, item, t), note: nota(p.key, item), tint: itemColors[s.key]?.[item],
     isNow: ano === curYear && i === curP, sec: s, onCard: !!cardOfItem(item), col: i, item, mes: p.short,
     onChange: (t) => setRaw(p.key, item, t), onCommit: (t) => commitValor(p.key, item, t), onToggle: () => toggleCheck(p.key, item),
     onMenu: () => setCellSheet({ tipo: s.key, item, pIdx: i }),
@@ -662,7 +755,7 @@ export default function Planilha() {
     const falta = faltaEm(pks, items);
     if (!falta && Math.abs(prev) < 0.005) return <b className="tot-zero">{fm(0)}</b>;
     if (!falta) return <b className="tot-ok" title="Tudo confirmado">✓ {fm(ok)}</b>;
-    return <><b className={Math.abs(ok) < 0.005 ? 'tot-nada' : ''}>✓ {fm(ok)}</b><small title="Previsto">{fm(prev)}</small></>;
+    return <><b className={Math.abs(ok) < 0.005 ? 'tot-nada' : ''}>✓ {fm(ok)}</b><small title="Previsto">? {fm(prev)}</small></>;
   };
   const compact = focus || (fitOn && NC > 6); // muitas colunas: números sem "R$" para caber mais
   const fm = compact ? fmtNum : fmtBRL;
@@ -674,7 +767,7 @@ export default function Planilha() {
       return (
         <span className="real-wrap">
           <input key={v} className={cls} inputMode="decimal" placeholder="0,00" defaultValue={v} aria-label={`${aria} (valor real)`}
-            onFocus={(e) => e.target.select()} onBlur={(e) => { if (e.target.value !== v) commitReal(pk, it, e.target.value); }} onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }} />
+            onFocus={(e) => e.target.select()} onBlur={(e) => { if (e.target.value !== v && commitReal(pk, it, e.target.value) === false) e.target.value = v; }} onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }} />
 
         </span>
       );
@@ -713,10 +806,10 @@ export default function Planilha() {
   const renderMobileBlock = () => (
     <div className={`mob-block ${quinz ? 'quinz-mob' : ''}`}>
       <div className="mob-sum">
-        <div className="ms-saldo"><small>Saldo · {blockLabel}</small><strong className={`num ${r.saldoOk < 0 ? 'neg' : 'pos'}`}>✓ {sinalBRL(r.saldoOk)}</strong><em>previsto {sinalBRL(r.saldo)}</em></div>
-        <div><small>Rendas</small><strong className="num inc">✓ {fmtBRL(r.rendasOk)}</strong><em>previsto {fmtBRL(r.rendas)}</em></div>
-        <div><small>Despesas</small><strong className="num exp">✓ {fmtBRL(r.gastosOk)}</strong><em>previsto {fmtBRL(r.gastos)}</em></div>
-        <div><small>Investim.</small><strong className="num inv">✓ {fmtBRL(r.investOk)}</strong><em>previsto {fmtBRL(r.invest)}</em></div>
+        <div className="ms-saldo"><small>Saldo · {blockLabel}</small><strong className={`num ${r.saldoOk < 0 ? 'neg' : 'pos'}`}>✓ {sinalBRL(r.saldoOk)}</strong>{r.saldoF && <em>? {sinalBRL(r.saldo)}</em>}</div>
+        <div><small>Rendas</small><strong className="num inc">✓ {fmtBRL(r.rendasOk)}</strong>{r.rendasF && <em>? {fmtBRL(r.rendas)}</em>}</div>
+        <div><small>Despesas</small><strong className="num exp">✓ {fmtBRL(r.gastosOk)}</strong>{r.gastosF && <em>? {fmtBRL(r.gastos)}</em>}</div>
+        <div><small>Investim.</small><strong className="num inv">✓ {fmtBRL(r.investOk)}</strong>{r.investF && <em>? {fmtBRL(r.invest)}</em>}</div>
       </div>
       <Segmented value={mobView} onChange={setMobView} options={[{ value: 'mes', label: 'Por mês' }, { value: 'item', label: 'Por item' }]} />
 
@@ -727,11 +820,11 @@ export default function Planilha() {
           <section key={m.mi} className={`mob-month ${open ? 'open' : ''} ${isNowM ? 'now' : ''}`}>
             <button className="mob-month-head" onClick={() => setOpenMes(open ? null : m.mi)} aria-expanded={open}>
               <span className="mm-title"><strong>{MESES_LONGOS[m.mi]}</strong>{isNowM && <em>atual</em>}<small>{m.all ? `${m.done}/${m.all} confirmados` : 'sem valores'}</small></span>
-              <span className={`mm-saldo num ${m.saldoOk < 0 ? 'neg' : 'pos'}`}>{sinalBRL(m.saldoOk)}{m.done < m.all && <small>{sinalBRL(m.saldo)}</small>}</span>
+              <span className={`mm-saldo num ${m.saldoOk < 0 ? 'neg' : 'pos'}`}>✓ {sinalBRL(m.saldoOk)}{m.done < m.all && <small>? {sinalBRL(m.saldo)}</small>}</span>
               <ChevronDown size={18} className={open ? 'rot' : ''} />
             </button>
             <div className="mm-secs">
-              {m.secs.map((s) => <span key={s.key} style={{ '--sec': s.color }}><i>{s.sym || '•'}</i>{s.label}<b className="num">{fmtNum(s.t)}</b></span>)}
+              {m.secs.map((s) => <span key={s.key} style={{ '--sec': s.color }}><i><s.Icon size={11} strokeWidth={2.6} /></i>{s.label}<b className="num">{fmtNum(s.t)}</b></span>)}
             </div>
             {m.all > 0 && <div className="mm-bar"><span style={{ width: `${Math.round((m.done / m.all) * 100)}%` }} /></div>}
             {open && (
@@ -741,7 +834,7 @@ export default function Planilha() {
                   if (!items.length) return null;
                   return (
                     <div key={s.key} className="mm-sec" style={{ '--sec': s.color }}>
-                      <span className="mm-sec-title"><span className="sec-sym">{s.sym}</span>{s.label}</span>
+                      <span className="mm-sec-title"><span className="sec-sym"><s.Icon size={13} strokeWidth={2.4} /></span>{s.label}</span>
                       {items.map((it) => (
                         <div key={it} className="mq-row" style={{ '--ic': itemColors[s.key]?.[it] || s.color }}>
                           <button className="mq-name" onClick={() => setCellSheet({ tipo: s.key, item: it, pIdx: m.pis[0].i })}><span className="dot" />{it}</button>
@@ -764,10 +857,10 @@ export default function Planilha() {
           <section key={s.key} className="mcard" style={{ '--sec': s.color }}>
             <header className="mcard-head">
               <button className="mcard-title" onClick={() => toggleCollapsed(s.key)} aria-expanded={!isCol}>
-                <span className="mcard-ico sec-sym">{s.sym}</span>
+                <span className="mcard-ico sec-sym"><s.Icon size={17} strokeWidth={2.4} /></span>
                 <span className="mcard-name">{s.label}<small>{items.length} item(ns)</small></span>
               </button>
-              <strong className="num">{fmtBRL(shown.reduce((a, { p }) => a + total(p.key, items), 0))}</strong>
+              <strong className="num mcard-tot">{totCell(shown.map(({ p }) => p.key), items)}</strong>
             </header>
             {!isCol && (
               <ul className="mlist">
@@ -834,13 +927,13 @@ export default function Planilha() {
       )}
       {ccCatsOpen && <CategoriesSheet grupo={catsPessoais(settings)} focusId={ccCatsOpen.focus} onSave={saveCartaoCats} onClose={() => setCcCatsOpen(null)} />}
       {importOpen && settings.cartoes.length > 0 && (
-        <ImportSheet cards={settings.cartoes} cardId={settings.cartoes[0].id} settings={settings} onClose={() => setImportOpen(false)} onImport={(r) => { importarFatura(r); setImportOpen(false); setCcMes(r.fatura); setCcCard(r.cartao); setCcCat(''); }} />
+        <ImportSheet cards={settings.cartoes} cardId={settings.cartoes[0].id} settings={settings} onClose={() => setImportOpen(false)} onImport={(r) => { importarFatura(r); setImportOpen(false); setCcMes(r.fatura); setCardOpen({ id: r.cartao, inicio: r.fatura }); }} />
       )}
       {cardOpen && settings.cartoes.some((c) => c.id === cardOpen.id) && (
         <CardSheet key={cardOpen.id} card={settings.cartoes.find((c) => c.id === cardOpen.id)} cards={settings.cartoes} settings={settings} inicio={cardOpen.inicio}
           valorPlanilha={(f) => faturaNaPlanilha(settings.cartoes.find((c) => c.id === cardOpen.id), f)}
           onClose={() => setCardOpen(null)} onSaveCompra={saveCompra} onDeleteCompra={deleteCompra} onSaveCats={saveCartaoCats}
-          onImport={importarFatura} onSaveCard={saveCard} onDeleteCard={async (id) => {
+          onImport={importarFatura} onPagamento={setPagEdit} onSaveCard={saveCard} onDeleteCard={async (id) => {
             if (!(await confirm({ title: 'Remover este cartão?', message: 'As compras lançadas nele também serão apagadas.', danger: true, confirmLabel: 'Remover' }))) return;
             deleteCard(id); setCardOpen(null);
           }} />
@@ -858,28 +951,8 @@ export default function Planilha() {
     const compras = settings.compras || [];
     const pseudo = catsPessoais(settings);
     const fatMes = ccMes || (settings.cartoes[0] ? faturaAtual(settings.cartoes[0]) : { y: curYear, m: nowM });
-    const cardsSel = settings.cartoes.filter((c) => !ccCard || c.id === ccCard);
-    // tudo o que entrou nas faturas do mês escolhido (compras, parcelas, assinaturas, importados)
-    const lanc = [];
-    cardsSel.forEach((c) => itensDaFatura(c, compras, fatMes).forEach((x) => lanc.push({ ...x, card: c, l: labelOf(pseudo, x.compra.categoria) })));
-    const totalMes = lanc.reduce((a, x) => a + x.valor, 0);
-    const porCat = {};
-    lanc.forEach((x) => { porCat[x.l.key] = porCat[x.l.key] || { ...x.l.cat, key: x.l.key, total: 0 }; porCat[x.l.key].total += x.valor; });
-    const cats = Object.values(porCat).sort((a, b) => b.total - a.total);
-    const q = ccQ.trim().toLowerCase();
-    const lista = lanc.filter((x) => (!ccCat || x.l.key === ccCat) && (!q || `${x.compra.titulo} ${x.compra.descOriginal || ''} ${x.l.cat.nome} ${x.l.subName} ${x.compra.obs || ''}`.toLowerCase().includes(q)))
-      .sort((a, b) => (b.compra.data || '').localeCompare(a.compra.data || ''));
-    const totalLista = lista.reduce((a, x) => a + x.valor, 0);
     const recorrentes = compras.filter((c) => c.recorrente && settings.cartoes.some((k) => k.id === c.cartao));
     const totalCard = (c) => itensDaFatura(c, compras, fatMes).reduce((s, x) => s + x.valor, 0);
-    // Fatura do mês: compras, estornos, o que foi pago antes e o que fica para o vencimento
-    const brutas = lanc.filter((x) => x.valor > 0).reduce((a, x) => a + x.valor, 0);
-    const estornos = lanc.filter((x) => x.valor < 0).reduce((a, x) => a + x.valor, 0);
-    const pags = [];
-    cardsSel.forEach((c) => pagamentosDaFatura(c, compras, fatMes).forEach((pg) => pags.push({ ...pg, card: c })));
-    pags.sort((a, b) => a.data.localeCompare(b.data));
-    const antecipado = pags.reduce((a, x) => a + x.valor, 0);
-    const noVenc = totalMes - antecipado;
     return (
       <div className="cards-page">
         {settings.cartoes.length === 0 ? (
@@ -892,29 +965,22 @@ export default function Planilha() {
               <div className="toolbar-end">
                 <button className="icon-btn icon-btn-outline" onClick={() => setImportOpen(true)} title="Importar fatura (PDF ou CSV)" aria-label="Importar fatura"><Upload size={16} /></button>
                 <button className="icon-btn icon-btn-outline" onClick={() => setNewCard(true)} title="Novo cartão" aria-label="Novo cartão"><CreditCard size={16} /></button>
-                <button className="btn btn-primary" onClick={() => setCompraEdit({ card: settings.cartoes.find((c) => c.id === ccCard) || settings.cartoes[0], fatura: fatMes })}><Plus size={16} /> Compra</button>
+                <button className="btn btn-primary" onClick={() => setCompraEdit({ card: settings.cartoes[0], fatura: fatMes })}><Plus size={16} /> Compra</button>
               </div>
             </div>
 
             <div className="cc-minis">
-              {settings.cartoes.length > 1 && (
-                <button className={`cc-mini cc-mini-all ${!ccCard ? 'on' : ''}`} style={{ '--cc': 'var(--brand)' }} onClick={() => setCcCard('')}>
-                  <span className="cc-mini-top"><Layers size={15} /><strong>Todos os cartões</strong></span>
-                  <span className="cc-mini-mid"><small>Faturas de {faturaLabel(fatMes, true)}</small><b className="num">{fmtBRL(settings.cartoes.reduce((a, c) => a + totalCard(c), 0))}</b></span>
-                  <small className="cc-mini-foot">{settings.cartoes.length} cartões</small>
-                </button>
-              )}
               {settings.cartoes.map((c) => {
                 const lim = situacaoLimite(c, compras);
                 const at = faturaAtual(c);
                 const dif = (fatMes.y - at.y) * 12 + (fatMes.m - at.m);
                 const st = dif < 0 ? 'Fechada' : dif === 0 ? 'Aberta' : 'Próxima';
                 return (
-                  <div key={c.id} className={`cc-mini ${ccCard === c.id || settings.cartoes.length === 1 ? 'on' : ''}`} style={{ '--cc': c.cor || '#8B5CF6' }}
-                    role="button" tabIndex={0} onClick={() => setCcCard(ccCard === c.id ? '' : c.id)} onKeyDown={(e) => { if (e.key === 'Enter') setCcCard(ccCard === c.id ? '' : c.id); }}>
+                  <div key={c.id} className="cc-mini" style={{ '--cc': c.cor || '#8B5CF6' }} title={`Abrir a fatura do ${c.nome}`}
+                    role="button" tabIndex={0} onClick={() => setCardOpen({ id: c.id, inicio: fatMes })} onKeyDown={(e) => { if (e.key === 'Enter') setCardOpen({ id: c.id, inicio: fatMes }); }}>
                     <span className="cc-mini-top">
                       <CreditCard size={15} /><strong>{c.nome}</strong>
-                      <button className="cc-mini-edit" onClick={(e) => { e.stopPropagation(); setCardOpen({ id: c.id, inicio: fatMes }); }} title={`Abrir ${c.nome}`} aria-label={`Abrir ${c.nome}`}><Pencil size={13} /></button>
+                      <ChevronRight size={16} className="cc-mini-go" />
                     </span>
                     <span className="cc-mini-mid">
                       <small>Fatura de {faturaLabel(fatMes, true)} <em className={`cc-status st-${st.toLowerCase()}`}>{st}</em></small>
@@ -956,50 +1022,6 @@ export default function Planilha() {
                 </div>
               );
             })()}
-
-            {(lanc.length > 0 || pags.length > 0) && (
-              <div className="cc-fatura">
-                <div><small>Compras</small><strong className="num">{fmtBRL(brutas)}</strong></div>
-                {estornos < 0 && <div><small>Estornos</small><strong className="num pos">{fmtBRL(estornos)}</strong></div>}
-                <div><small>Total da fatura</small><strong className="num">{fmtBRL(totalMes)}</strong></div>
-                <div className={pags.length === 1 ? 'clickable' : ''} onClick={() => pags.length === 1 && setPagEdit({ card: pags[0].card, fatura: fatMes, pagamento: pags[0] })} title={pags.length === 1 ? 'Editar o pagamento antecipado' : undefined}><small>Pago antecipado</small><strong className="num pos">{antecipado ? `−${fmtBRL(antecipado)}` : fmtBRL(0)}</strong></div>
-                <div className="cc-fatura-final"><small>No vencimento</small><strong className="num">{fmtBRL(noVenc)}</strong></div>
-                <button className="btn btn-ghost btn-sm cc-pag-add" onClick={() => setPagEdit({ card: settings.cartoes.find((c) => c.id === ccCard) || settings.cartoes[0], fatura: fatMes })}><Plus size={14} /> Pagamento antecipado</button>
-              </div>
-            )}
-
-            {cats.length > 0 && (
-              <div className="chip-scroll">
-                <button className={`chip chip-list ${!ccCat ? 'on' : 'off-soft'}`} style={{ '--c': 'var(--brand)' }} onClick={() => setCcCat('')}>Todas · {fmtBRL(totalMes)}</button>
-                {cats.map((c) => <button key={c.key} className={`chip chip-list ${ccCat === c.key ? 'on' : 'off-soft'}`} style={{ '--c': c.cor }} onClick={() => setCcCat(ccCat === c.key ? '' : c.key)}><span>{c.icone}</span>{c.nome} · {fmtBRL(c.total)}</button>)}
-              </div>
-            )}
-
-            <section className="exp-month">
-              <header className="cc-list-head">
-                <span>{lista.length} lançamento(s){ccCat || q ? ' (filtrado)' : ''} · <b className="num">{fmtBRL(totalLista)}</b></span>
-                <div className="search cc-search"><Search size={15} /><input placeholder="Buscar compra…" value={ccQ} onChange={(e) => setCcQ(e.target.value)} /></div>
-              </header>
-              {lista.length === 0 ? (
-                <p className="muted small pad-y">{lanc.length ? 'Nada com esse filtro.' : `Nenhuma compra na fatura de ${faturaLabel(fatMes, true).toLowerCase()}. Importe a fatura ou lance uma compra.`}</p>
-              ) : (
-                <ul className="exp-list">
-                  {lista.map((x) => (
-                    <li key={`${x.compra.id}-${x.k}`} className="exp-row">
-                      <button className="exp-main" onClick={() => setCompraEdit({ compra: x.compra, card: x.card })}>
-                        <span className="exp-cat" style={{ '--c': x.l.cat.cor }}>{x.l.cat.icone}</span>
-                        <span className="exp-text">
-                          <strong>{x.compra.titulo || x.l.cat.nome}</strong>
-                          <small className="exp-catline" style={{ '--c': x.l.cat.cor }}>{x.l.cat.nome}{x.l.subName ? ` › ${x.l.subName}` : ''}</small>
-                          <small>{settings.cartoes.length > 1 && <span className="cc-chip" style={{ '--cc': x.card.cor || '#8B5CF6' }}>{x.card.nome}</span>} {fmtDataCurta(x.compra.data)}{x.recorrente ? ` · 🔁 ${FREQ_LBL[x.freq || 'mensal']}${x.vezes > 1 ? ` (${x.vezes}×)` : ''}` : x.n > 1 ? ` · parcela ${x.k}/${x.n}` : ''}{x.compra.obs ? ` · ${x.compra.obs}` : ''}{x.compra.descOriginal && x.compra.titulo !== x.compra.descOriginal ? ` · ${x.compra.descOriginal}` : ''}</small>
-                        </span>
-                        <span className="exp-amt"><strong className={`num ${x.valor < 0 ? 'pos' : ''}`}>{fmtBRL(x.valor)}</strong>{x.n > 1 && <small className="muted">total {fmtBRL(x.compra.valor)}</small>}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
 
             {recorrentes.length > 0 && (
               <section className="exp-month">
@@ -1128,12 +1150,6 @@ export default function Planilha() {
     return (
       <div className="resumo-page">
         {/* Visão geral: números do período; tocar numa categoria abre o detalhe dela ali mesmo */}
-        <div className="kpis res-kpis">
-          <div className={`kpi kpi-saldo ${rr.saldoOk < 0 ? 'neg' : ''}`}><span className="kpi-label">Saldo · {blockLabel}</span><strong className="kpi-value num">✓ {sinalBRL(rr.saldoOk)}</strong><span className="kpi-sub">previsto {sinalBRL(rr.saldo)}</span></div>
-          <div className="kpi" style={{ '--k': 'var(--inc)' }}><span className="kpi-label"><TrendingUp size={15} /> Rendas</span><strong className="kpi-value num">✓ {fmtBRL(rr.rendasOk)}</strong><span className="kpi-sub">previsto {fmtBRL(rr.rendas)}</span></div>
-          <div className="kpi" style={{ '--k': 'var(--exp)' }}><span className="kpi-label"><TrendingDown size={15} /> Despesas</span><strong className="kpi-value num">✓ {fmtBRL(rr.gastosOk)}</strong><span className="kpi-sub">previsto {fmtBRL(rr.gastos)}{rr.rendas ? ` · ${Math.round((rr.gastos / rr.rendas) * 100)}% das rendas` : ''}</span></div>
-          <div className="kpi" style={{ '--k': 'var(--inv)' }}><span className="kpi-label"><PiggyBank size={15} /> Investimentos</span><strong className="kpi-value num">✓ {fmtBRL(rr.investOk)}</strong><span className="kpi-sub">previsto {fmtBRL(rr.invest)}{rr.rendas ? ` · ${Math.round((rr.invest / rr.rendas) * 100)}% das rendas` : ''}</span></div>
-        </div>
         {rr.rendas > 0 && (
           <div className="res-split" title="Para onde foi o que entrou">
             {secs.filter((s) => s.op !== 'soma' && s.t > 0).map((s) => <span key={s.key} style={{ width: `${Math.min(100, (s.t / Math.max(rr.rendas, saidas)) * 100)}%`, background: s.color }} title={`${s.label}: ${fmtBRL(s.t)}`} />)}
@@ -1145,8 +1161,8 @@ export default function Planilha() {
             return (
               <li key={s.key} className={open ? 'open' : ''} style={{ '--sec': s.color }}>
                 <button onClick={() => setResTab(open ? 'geral' : s.key)} aria-expanded={open}>
-                  <span className="sec-sym">{s.sym}</span>
-                  <span className="res-title"><strong>{s.label}</strong><small>previsto {fmtBRL(s.t)}{s.op === 'soma' ? '' : rr.rendas ? ` · ${Math.round((s.t / rr.rendas) * 100)}% das rendas` : ''}</small></span>
+                  <span className="sec-sym"><s.Icon size={16} strokeWidth={2.4} /></span>
+                  <span className="res-title"><strong>{s.label}</strong><small>{faltaEm(idxs.map((i) => periods[i].key), categorias[s.key] || []) ? `? ${fmtBRL(s.t)}` : ''}{s.op === 'soma' || !rr.rendas ? '' : `${faltaEm(idxs.map((i) => periods[i].key), categorias[s.key] || []) ? ' · ' : ''}${Math.round((s.t / rr.rendas) * 100)}% das rendas`}</small></span>
                   <strong className="num res-total">✓ {fmtBRL(s.ok)}</strong>
                   <ChevronDown size={18} className={`muted res-chev ${open ? 'rot' : ''}`} />
                 </button>
@@ -1154,6 +1170,14 @@ export default function Planilha() {
               </li>
             );
           })}
+          <li className="res-saldo-li" style={{ '--sec': rr.saldoOk < 0 ? '#DC2626' : '#059669' }}>
+            <div className="res-static">
+              <span className="sec-sym"><Wallet size={16} strokeWidth={2.4} /></span>
+              <span className="res-title"><strong>Saldo · {blockLabel}</strong>{rr.saldoF && <small>? {sinalBRL(rr.saldo)}</small>}</span>
+              <strong className="num res-total">✓ {sinalBRL(rr.saldoOk)}</strong>
+              <span className="res-chev-space" />
+            </div>
+          </li>
         </ul>
       </div>
     );
@@ -1191,7 +1215,7 @@ export default function Planilha() {
       {focus && (
         <div className="focus-bar">
           <Stepper wide={view !== 'ano'} label={blockLabel} onPrev={() => stepBlock(-1)} onNext={() => stepBlock(1)} onLabelClick={view === 'mes' ? goToday : blockToday} />
-          <span className={`focus-saldo ${r.saldoOk < 0 ? 'neg' : 'pos'}`}>Saldo: <strong className="num">✓ {sinalBRL(r.saldoOk)}</strong> <small className="muted">previsto {sinalBRL(r.saldo)}</small></span>
+          <span className={`focus-saldo ${r.saldoOk < 0 ? 'neg' : 'pos'}`}>Saldo: <strong className="num">✓ {sinalBRL(r.saldoOk)}</strong>{r.saldoF && <small className="muted"> ? {sinalBRL(r.saldo)}</small>}</span>
           {zoomCtl}
           <div className="toolbar-end">
             <button className="btn btn-ghost btn-sm hide-sm" onClick={() => setAddItem({ tipo: 'Gastos' })}><Plus size={15} /> Item</button>
@@ -1239,6 +1263,50 @@ export default function Planilha() {
           {quinz && (
             <Segmented value={String(periods[pIdx].q)} onChange={(q) => setPIdx(curMes * 2 + Number(q) - 1)} options={[{ value: '1', label: '1ª quinzena' }, { value: '2', label: '2ª quinzena' }]} />
           )}
+          {(() => {
+            // Resumo do mês: quinzenas lado a lado e, embaixo, a soma do mês numa célula só.
+            // Em cima o confirmado; embaixo, em cinza, o previsto.
+            const pis = periods.map((p, i) => ({ p, i })).filter(({ p }) => p.mes === curMes);
+            const tudo = todosItens();
+            const linhas = [
+              ...sections.filter((sec) => (categorias[sec.key] || []).length).map((sec) => {
+                const its = categorias[sec.key] || [];
+                const v = (pks, f) => pks.reduce((a, pk) => a + total(pk, its, f), 0);
+                return { key: sec.key, label: sec.label, Icon: sec.Icon, color: sec.color,
+                  q: pis.map(({ p }) => ({ ok: v([p.key], 'validados'), prev: v([p.key]), falta: faltaEm([p.key], its) })),
+                  m: { ok: v(pis.map(({ p }) => p.key), 'validados'), prev: v(pis.map(({ p }) => p.key)), falta: faltaEm(pis.map(({ p }) => p.key), its) } };
+              }),
+              { key: '__saldo', label: 'Saldo', saldo: true, Icon: Wallet,
+                q: pis.map(({ p, i }) => ({ ok: saldo(i, 'validados'), prev: saldo(i), falta: faltaEm([p.key], tudo) })),
+                m: { ok: pis.reduce((a, { i }) => a + saldo(i, 'validados'), 0), prev: pis.reduce((a, { i }) => a + saldo(i), 0), falta: faltaEm(pis.map(({ p }) => p.key), tudo) } },
+            ];
+            const tom = (x) => (x.ok < -0.004 ? 'neg' : x.ok > 0.004 ? 'pos' : 'zero');
+            const val = (x, sinal) => <><b>✓ {sinal ? sinalBRL(x.ok) : fmtBRL(x.ok)}</b>{x.falta && <small>? {sinal ? sinalBRL(x.prev) : fmtBRL(x.prev)}</small>}</>;
+            return (
+              <div className="mres2">
+                {linhas.map((l) => (
+                  <section key={l.key} className={`mres2-sec ${l.saldo ? `is-saldo ${tom(l.m)}` : ''}`} style={{ '--sec': l.color }}>
+                    <h4><span>{l.label}</span><span className="mres2-ico"><l.Icon size={15} /></span></h4>
+                    {quinz && (
+                      <div className="mres2-q">
+                        {pis.map(({ p, i }, k) => (
+                          <div key={p.key} className={`${i === pIdx ? 'now' : ''} ${l.saldo ? tom(l.q[k]) : ''}`}>
+                            <span className="mres2-lbl">{p.q}ª quinzena</span>
+                            {val(l.q[k], l.saldo)}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className={`mres2-m ${l.saldo ? tom(l.m) : ''}`}>
+                      <span className="mres2-lbl">{quinz ? 'No mês' : cur.long}</span>
+                      {val(l.m, l.saldo)}
+                    </div>
+                  </section>
+                ))}
+                <small className="muted mres-leg">✓ confirmado · ? previsto (some quando tudo estiver confirmado)</small>
+              </div>
+            );
+          })()}
           {sections.map((s) => {
             const items = categorias[s.key] || [];
             if (!items.length && s.custom) return null;
@@ -1249,7 +1317,7 @@ export default function Planilha() {
               <section key={s.key} className="mcard" style={{ '--sec': s.color }}>
                 <header className="mcard-head">
                   <button className="mcard-title" onClick={() => toggleCollapsed(s.key)} aria-expanded={!isCol}>
-                    <span className="mcard-ico sec-sym">{s.sym}</span>
+                    <span className="mcard-ico sec-sym"><s.Icon size={17} strokeWidth={2.4} /></span>
                     <span className="mcard-name">{s.label}<small>{doneCount}/{items.length} {s.feito}{doneCount === 1 ? '' : 's'}</small></span>
                   </button>
                   <span className="mcard-tot num">{totCell([cur.key], items)}</span>
@@ -1294,7 +1362,7 @@ export default function Planilha() {
           })}
           <div className={`saldo-card ${saldo(pIdx, 'validados') < 0 ? 'neg' : ''}`}>
             <div><span>Saldo {quinz ? 'da quinzena' : `de ${cur.long}`}</span><strong className="num">✓ {sinalBRL(saldo(pIdx, 'validados'))}</strong></div>
-            <div><span>Previsto</span><strong className="num muted">{sinalBRL(saldo(pIdx))}</strong></div>
+            {faltaEm([cur.key], todosItens()) && <div><span>Previsto</span><strong className="num muted">? {sinalBRL(saldo(pIdx))}</strong></div>}
             {reservaPara(pIdx) > 0 && <div><span>Reservar p/ {(pIdx + 1 < P ? periods[pIdx + 1] : periods[0]).short}</span><strong className="num">{fmtBRL(reservaPara(pIdx))}</strong></div>}
           </div>
           <p className="table-hint">Toque no círculo para marcar como pago · toque no nome para anotação, parcelar e opções</p>
@@ -1331,7 +1399,7 @@ export default function Planilha() {
                       <td className="sticky-col">
                         <div className="sec-head">
                           <button className="sec-toggle" onClick={() => toggleCollapsed(s.key)} aria-expanded={!isCol}>
-                            {isCol ? <ChevronRight size={16} /> : <ChevronDown size={16} />}<span className="sec-sym">{s.sym}</span><span>{s.label}</span><span className="count">{items.length}</span>
+                            {isCol ? <ChevronRight size={16} /> : <ChevronDown size={16} />}<span className="sec-sym"><s.Icon size={14} strokeWidth={2.5} /></span><span>{s.label}</span><span className="count">{items.length}</span>
                           </button>
                           <button className="icon-btn sm" onClick={() => setSectionSheet(s.key)} aria-label={`Opções de ${s.label}`}><MoreHorizontal size={16} /></button>
                         </div>
@@ -1387,7 +1455,7 @@ export default function Planilha() {
                     )}
                     {/* Totais: previsto = tudo o que está lançado nas células · confirmado = só as células com check */}
                     <tr className="total-row tot2-row" style={{ '--sec': s.color }}>
-                      <td className="sticky-col"><span className="total-label">Total {s.label}<small>✓ confirmado · previsto</small></span></td>
+                      <td className="sticky-col"><span className="total-label">Total {s.label}<small>✓ confirmado · ? previsto</small></span></td>
                       {shown.map(({ p }) => <td key={p.key} className="num tot2">{totCell([p.key], items)}</td>)}
                       <td className="col-total num tot2">{totCell(shown.map(({ p }) => p.key), items)}</td>
                     </tr>
@@ -1413,7 +1481,7 @@ export default function Planilha() {
                 </tr>
               )}
               <tr className={`saldo-row saldo-main ${quinz && NC > 2 ? 'clickable' : ''}`} style={{ '--b': '0px' }} onClick={() => quinz && NC > 2 && setShowSaldoExtra((x) => !x)} title={quinz && NC > 2 ? 'Ver o saldo de cada quinzena' : undefined}>
-                <td className="sticky-col"><span className="total-label">{view === 'mes' && !quinz ? 'Saldo' : 'Saldo do mês'}{quinz && NC > 2 && <ChevronDown size={14} className={showSaldoExtra ? '' : 'rot'} />}<small>✓ confirmado · previsto</small></span></td>
+                <td className="sticky-col"><span className="total-label">{view === 'mes' && !quinz ? 'Saldo' : 'Saldo do mês'}{quinz && NC > 2 && <ChevronDown size={14} className={showSaldoExtra ? '' : 'rot'} />}<small>✓ confirmado · ? previsto</small></span></td>
                 {quinz && NC > 2
                   ? shownMonths.map((m, k) => {
                     const pis = shown.filter(({ p }) => p.mes === blockStart + k);
@@ -1450,13 +1518,15 @@ export default function Planilha() {
         </div>
       )}
 
+      <input ref={importRef} type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; importarArquivo(f); }} />
       <Sheet open={moreOpen} onClose={() => setMoreOpen(false)} title="Planilha" subtitle={`Ano ${ano}`} size="sm">
         <ActionList actions={[
           { icon: <Plus size={18} />, label: 'Novo item', onClick: () => viaMenu(() => setMoreOpen(true), () => { setMoreOpen(false); setAddItem({ tipo: 'Gastos' }); }) },
           { icon: <CreditCard size={18} />, label: 'Novo cartão de crédito', hint: 'Lance as compras e a fatura entra na planilha', onClick: () => viaMenu(() => setMoreOpen(true), () => { setMoreOpen(false); setNewCard(true); }) },
           { icon: <FolderPlus size={18} />, label: 'Nova categoria', hint: 'Ex: Viagem, Pets, Carro', onClick: () => viaMenu(() => setMoreOpen(true), () => { setMoreOpen(false); setCatSheet({}); }) },
           { icon: <SlidersHorizontal size={18} />, label: 'Personalizar planilha', hint: 'Mês ou quinzena, visualização e cartões', onClick: () => viaMenu(() => setMoreOpen(true), () => { setMoreOpen(false); setConfigOpen(true); }) },
-          { icon: <Download size={18} />, label: 'Exportar CSV', hint: 'Abre no Excel / Google Sheets', onClick: exportCSV },
+          { icon: <Upload size={18} />, label: 'Importar planilha', hint: 'Excel (.xlsx) ou CSV: preenche valores, checks e anotações', onClick: () => { setMoreOpen(false); importRef.current?.click(); } },
+          { icon: <Download size={18} />, label: 'Exportar planilha', hint: 'Excel (.xlsx) com todos os anos, checks e anotações', onClick: exportarXlsx },
         ]} />
       </Sheet>
 
@@ -1534,8 +1604,8 @@ function SaldoTd({ v, prev, total, fm = fmtBRL, span }) {
   const pv = prev == null ? null : Math.round(prev * 100) / 100;
   return (
     <td colSpan={span} className={`num saldo-val ${total ? 'col-total' : ''} ${r < 0 ? 'neg' : r > 0 ? 'pos' : 'zero'}`}>
-      <b>{sinal(r, fm)}</b>
-      {pv != null && <small className="saldo-prev" title="Previsto">{sinal(pv, fm)}</small>}
+      <b>✓ {sinal(r, fm)}</b>
+      {pv != null && <small className="saldo-prev" title="Previsto">? {sinal(pv, fm)}</small>}
     </td>
   );
 }
@@ -1563,7 +1633,7 @@ function Cell({ value, checked, note, tint, isNow, sec, col, onCard, onChange, o
       {locked ? <button className="cell-input cell-locked" data-col={col} onClick={onOpenCard} title="Total das compras do cartão. Clique para ver a fatura detalhada.">{value || '0,00'}</button> : checked ? (
         // confirmado: o que se digita aqui é o valor REAL (o previsto/teto fica guardado)
         <input key={value} className="cell-input" inputMode="decimal" data-col={col} defaultValue={value} placeholder="0,00" style={{ '--sec': sec.color }}
-          onFocus={(e) => e.target.select()} onBlur={(e) => { if (e.target.value !== value) onCommitReal(e.target.value); }}
+          onFocus={(e) => e.target.select()} onBlur={(e) => { if (e.target.value !== value && onCommitReal(e.target.value) === false) e.target.value = value; }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); e.target.blur(); moveFocus(e, e.shiftKey ? -1 : 1); }
             else if (e.key === 'ArrowUp') { e.preventDefault(); e.target.blur(); moveFocus(e, -1); }

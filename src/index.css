@@ -2048,3 +2048,139 @@ button.cc-pick, .cc-pick-main { display: flex; flex-direction: column; align-ite
 .mm-saldo { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.15; }
 .focus-saldo small { font-weight: 700; font-size: .85em; }
 .saldo-card strong.muted { color: rgba(255,255,255,.82) !important; font-size: .9em; }
+
+/* ===== Rodapé de saldos: um bloco só, preso embaixo (nada da tabela aparece entre as linhas) ===== */
+.ptable tfoot { position: sticky; bottom: 0; z-index: 6; }
+.ptable tfoot .saldo-row td { bottom: auto !important; }
+.ptable tfoot .saldo-row td:not(.sticky-col) { position: static; }
+.ptable tfoot .saldo-row td, .ptable tfoot .saldo-row .sticky-col { background: var(--surface) !important; }
+.ptable tfoot .saldo-row td.saldo-val.neg { background: color-mix(in srgb, #EF4444 7%, var(--surface)) !important; }
+.ptable tfoot .saldo-row.saldo-sub td { border-top: 2px solid color-mix(in srgb, var(--brand) 20%, var(--line)); }
+
+/* ===== Calendário (computador): eventos em linhas simples; detalhes no painel ao lado ===== */
+@media (min-width: 720px) {
+  .cal-wrap .cal-chip { background: transparent !important; color: var(--text) !important; box-shadow: none !important; border: 0 !important; padding: 1px 2px !important; border-radius: 4px !important; font-weight: 600 !important; font-size: 12px !important; gap: 6px !important; }
+  .cal-wrap .cal-chip::before { content: ''; flex: 0 0 8px; height: 8px; border-radius: 50%; background: var(--c); }
+  .cal-wrap .cal-chip .cal-chip-ico { display: none !important; }
+  .cal-wrap .cal-chip .cal-chip-name { color: var(--text) !important; }
+  .cal-wrap .cal-chip.cont .cal-chip-name { color: var(--muted) !important; }
+  .cal-wrap .cal-evs { gap: 2px !important; }
+}
+
+/* ===== Celular: resumo do mês e das quinzenas acima das categorias ===== */
+.mres { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 8px 6px 8px; box-shadow: var(--shadow-sm); }
+.mres table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.mres th, .mres td { padding: 6px 4px; font-size: 12.5px; text-align: right; vertical-align: top; }
+.mres thead th { font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.mres thead th.now { color: var(--brand-text); }
+.mres tbody th { text-align: left; font-weight: 800; color: var(--sec, var(--text)); display: flex; align-items: center; gap: 6px; font-size: 12.5px; white-space: nowrap; }
+.mres tbody th .sec-sym { width: 20px; height: 20px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; background: color-mix(in srgb, var(--sec) 14%, var(--surface)); }
+.mres td b { display: block; font-weight: 900; color: var(--sec, var(--text)); white-space: nowrap; }
+.mres td small { display: block; font-size: 10.5px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.mres td.now { background: var(--brand-softer); }
+.mres td.mes, .mres th.mes { border-left: 1px solid var(--line); }
+.mres tbody tr + tr td, .mres tbody tr + tr th { border-top: 1px solid var(--line); }
+.mres tr.mres-saldo th { color: var(--text); }
+.mres tr.mres-saldo td.pos b { color: var(--pos); } .mres tr.mres-saldo td.neg b { color: var(--neg, #DC2626); }
+.mres tr.mres-saldo td:not(.pos):not(.neg) b { color: var(--muted); }
+.mres-leg { display: block; text-align: center; font-size: 10.5px; margin-top: 4px; }
+.mres table th:first-child { width: 34%; }
+
+/* Resumo: linha do saldo no fim */
+.res-static { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.res-saldo-li .res-total { color: var(--sec); }
+.res-chev-space { width: 18px; flex-shrink: 0; }
+
+/* Cartões: limites no celular sem nada grudado; seta na miniatura */
+.cc-mini-go { margin-left: auto; opacity: .85; }
+@media (max-width: 719px) {
+  .lim-donut { flex: none !important; width: 88px; height: 88px; }
+  .lim-stats { grid-template-columns: 1fr !important; gap: 0 !important; }
+  .lim-stats span { flex-direction: row !important; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); }
+  .lim-stats span:last-child { border-bottom: 0; }
+  .lim-cards { gap: 6px 12px; }
+}
+
+/* Contas: com filtro, só a lista; grupos um por linha no celular */
+.contas-layout.so-lista { grid-template-columns: minmax(0, 1fr) !important; }
+@media (max-width: 719px) {
+  .group-grid { grid-template-columns: minmax(0, 1fr) !important; }
+  .group-card { min-height: 0 !important; flex-direction: row !important; text-align: left !important; justify-content: flex-start !important; align-items: center !important; gap: 14px !important; padding: 14px 16px !important; }
+  .group-card .group-emoji { width: 56px !important; height: 56px !important; font-size: 28px !important; flex-shrink: 0; }
+  .group-card .group-info { flex: 1; align-items: flex-start !important; }
+  .group-card .group-bal { align-items: flex-end !important; text-align: right !important; }
+}
+.cat-summary .sum-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+.cc-busca { width: 100%; height: 42px; margin: 4px 0 8px; }
+.sheet-body > * { flex-shrink: 0; }
+.search.cc-busca { height: 42px !important; flex: none; }
+.cat-summary .sum-grid div:first-child { grid-column: auto !important; }
+
+/* Calendário no computador: só as bolinhas (como no celular); os detalhes ficam no painel ao lado */
+@media (min-width: 720px) {
+  .cal-wrap .cal-evs { flex-direction: row !important; flex-wrap: wrap !important; justify-content: center !important; align-items: center; gap: 5px !important; margin-top: 4px; }
+  .cal-wrap .cal-chip { width: 10px !important; height: 10px !important; padding: 0 !important; border-radius: 50% !important; background: var(--c) !important; flex: none; }
+  .cal-wrap .cal-chip::before { display: none !important; }
+  .cal-wrap .cal-chip .cal-chip-name, .cal-wrap .cal-chip .cal-chip-ico { display: none !important; }
+  .cal-wrap .cal-chip.cont { opacity: .55; }
+  .cal-wrap .cal-more { font-size: 11px !important; line-height: 10px !important; padding: 0 !important; }
+}
+/* Status da fatura em destaque, à direita no cartão */
+.cc-hero-fat { display: flex !important; justify-content: space-between; align-items: center; gap: 10px; }
+.cc-status.cc-status-big { font-size: 12px; padding: 5px 12px; letter-spacing: .08em; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+.cc-status-big.st-aberta { background: #fff; color: var(--cc); }
+.cc-status-big.st-fechada { background: #FBBF24; color: #422006; }
+.cc-status-big.st-próxima { background: rgba(255,255,255,.28); color: #fff; }
+
+/* Resumo do mês (celular), versão quinzenas + soma do mês embaixo */
+.mres table { table-layout: fixed; }
+.mres table th:first-child { width: 32%; }
+.mres th, .mres td { padding: 7px 6px; font-size: 12.5px; text-align: center; vertical-align: middle; overflow-wrap: anywhere; }
+.mres thead th { text-align: center; }
+.mres tbody th { display: table-cell !important; text-align: left; vertical-align: middle; white-space: normal !important; line-height: 1.2; }
+.mres tbody th > span:not(.sec-sym) { vertical-align: middle; }
+.mres tbody th .sec-sym { margin-right: 5px; vertical-align: middle; }
+.mres td b, .mres td small { white-space: normal !important; }
+.mres tbody + tbody tr:first-child > * { border-top: 1px solid var(--line); }
+.mres tbody tr + tr td, .mres tbody tr + tr th { border-top: 0; }
+.mres tr.mres-mes td { background: color-mix(in srgb, var(--sec, var(--brand)) 7%, var(--surface)); border-top: 1px dashed var(--line) !important; display: table-cell; }
+.mres tr.mres-mes td { text-align: center; }
+.mres-mes-lbl { display: block; font-size: 9.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 1px; }
+.mres td.mes, .mres th.mes { border-left: 0; }
+.mres tbody.mres-saldo th { color: var(--text); }
+.mres tbody.mres-saldo td.pos b { color: var(--pos); }
+.mres tbody.mres-saldo td.neg b { color: var(--neg, #DC2626); }
+.mres tbody.mres-saldo td.zero b { color: var(--muted); }
+.mres tbody.mres-saldo tr.mres-mes td { background: var(--surface-2); }
+
+/* ===== Resumo do mês (celular): bloco por categoria — quinzenas lado a lado e o mês embaixo ===== */
+.mres2 { display: flex; flex-direction: column; gap: 8px; }
+.mres2-sec { background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--sec, var(--brand)); border-radius: 12px; padding: 10px 12px; }
+.mres2-sec h4 { margin: 0 0 8px; font-size: 13px; font-weight: 900; text-transform: uppercase; letter-spacing: .04em; color: var(--sec); display: flex; align-items: center; gap: 6px; }
+.mres2-sec h4 .sec-sym { background: none !important; width: auto !important; height: auto !important; color: var(--sec); font-size: 14px; }
+.mres2-q { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.mres2-q > div, .mres2-m { min-width: 0; border-radius: 9px; padding: 6px 8px; background: var(--surface-2); text-align: center; }
+.mres2-q > div.now { background: var(--brand-softer); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 35%, transparent); }
+.mres2-m { margin-top: 6px; background: color-mix(in srgb, var(--sec, var(--brand)) 8%, var(--surface)); }
+.mres2-lbl { display: block; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.mres2 b { display: block; font-size: 15px; font-weight: 900; color: var(--sec); overflow-wrap: anywhere; line-height: 1.25; }
+.mres2-m b { font-size: 16px; }
+.mres2 small:not(.mres-leg) { display: block; font-size: 11.5px; font-weight: 700; color: var(--muted); overflow-wrap: anywhere; }
+.mres2-sec.is-saldo { --sec: var(--text); border-left-color: var(--brand); }
+.mres2-sec.is-saldo .pos b { color: var(--pos); } .mres2-sec.is-saldo .neg b { color: var(--neg, #DC2626); } .mres2-sec.is-saldo .zero b { color: var(--muted); }
+.mres2-sec.is-saldo .mres2-m { background: var(--surface-2); }
+
+/* Resumo do mês no padrão dos cartões de Gráficos: rótulo colorido em cima, ícone num quadradinho à direita */
+.mres2-sec { border-left: 1px solid var(--line) !important; border-radius: 14px; padding: 12px 14px; }
+.mres2-sec h4 { justify-content: space-between; font-size: 11px !important; letter-spacing: .06em; margin-bottom: 8px; }
+.mres2-ico { width: 28px; height: 28px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; color: var(--sec); background: color-mix(in srgb, var(--sec) 12%, var(--surface)); }
+.mres2-sec.is-saldo { background: var(--pos, #10B981); border-color: transparent !important; color: #fff; --sec: #fff; }
+.mres2-sec.is-saldo.neg { background: #EF4444; }
+.mres2-sec.is-saldo.zero { background: var(--brand); }
+.mres2-sec.is-saldo h4 { color: #fff; }
+.mres2-sec.is-saldo .mres2-ico { color: #fff; background: rgba(255,255,255,.22); }
+.mres2-sec.is-saldo .mres2-q > div, .mres2-sec.is-saldo .mres2-m { background: rgba(255,255,255,.16) !important; box-shadow: none; }
+.mres2-sec.is-saldo .mres2-q > div.now { background: rgba(255,255,255,.28) !important; }
+.mres2-sec.is-saldo b, .mres2-sec.is-saldo .pos b, .mres2-sec.is-saldo .neg b, .mres2-sec.is-saldo .zero b { color: #fff !important; }
+.mres2-sec.is-saldo small, .mres2-sec.is-saldo .mres2-lbl { color: rgba(255,255,255,.85) !important; }
+.sec-sym svg { display: block; }

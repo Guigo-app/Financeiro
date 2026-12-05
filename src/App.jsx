@@ -14,7 +14,7 @@ import Eventos from './tabs/Eventos';
 const Graficos = lazy(() => import('./tabs/Graficos'));
 
 const TABS = [
-  { id: 'planilha', label: 'Lançamentos', icon: Table2, title: 'Lançamentos', sub: 'Rendas, despesas e investimentos' },
+  { id: 'planilha', label: 'Planilha', icon: Table2, title: 'Planilha', sub: 'Rendas, despesas e investimentos' },
   { id: 'contas', label: 'Contas', icon: Users, title: 'Contas divididas', sub: 'Grupos e quem deve a quem' },
   { id: 'eventos', label: 'Eventos', icon: CalendarDays, title: 'Eventos', sub: 'Calendário, agenda e listas' },
   { id: 'graficos', label: 'Gráficos', icon: ChartColumn, title: 'Gráficos', sub: 'Como foi o seu ano' },

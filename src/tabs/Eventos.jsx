@@ -42,6 +42,7 @@ export default function Eventos() {
   const [special, setSpecial] = useState(null); // 'busca' | 'fotos'
   const [form, setForm] = useState(null);
   const [viewing, setViewing] = useState(null);
+  const [dayPop, setDayPop] = useState(null); // celular: eventos do dia tocado num popup
   const [formBack, setFormBack] = useState(null); // evento aberto antes de editar: volta para ele ao cancelar
   const [listSheet, setListSheet] = useState(null);
 
@@ -163,24 +164,23 @@ export default function Eventos() {
             const evs = byDay[k] || [];
             return (
               <button key={k} className={`cal-cell ${k === t ? 'today' : ''} ${k === selDay ? 'sel' : ''} ${k < t ? 'past' : ''}`}
-                onClick={() => setSelDayRaw(k)} onDoubleClick={() => quickAdd(k, '')} aria-label={`${fmtDataLonga(k)}, ${evs.length} evento(s)`}>
+                onClick={() => { setSelDayRaw(k); if (!isDesktop) setDayPop(k); }} onDoubleClick={() => quickAdd(k, '')} aria-label={`${fmtDataLonga(k)}, ${evs.length} evento(s)`}>
                 <span className="cal-num">{i + 1}</span>
                 <span className="cal-evs">
-                  {evs.slice(0, 3).map(({ ev, occStart }) => (
+                  {evs.slice(0, isDesktop ? 8 : 3).map(({ ev, occStart }) => (
                     <span key={ev.id + occStart} className={`cal-chip ${occStart !== k ? 'cont' : ''}`} style={{ '--c': ev.color || 'var(--brand)' }}>
                       <span className="cal-chip-ico"><Icone v={ev.icon} /></span><span className="cal-chip-name">{ev.startTime && occStart === k ? `${ev.startTime} ` : ''}{ev.nome}</span>
                     </span>
                   ))}
-                  {evs.length > 3 && <span className="cal-more">+{evs.length - 3}</span>}
+                  {evs.length > (isDesktop ? 8 : 3) && <span className="cal-more">+{evs.length - (isDesktop ? 8 : 3)}</span>}
                 </span>
               </button>
             );
           })}
         </div>
-        <aside className="day-panel">
+        <aside className="day-panel hide-sm">
           <header>
             <div><strong>{relDia(selDay) || DIAS_SEMANA[dateFromISO(selDay).getDay()]}</strong><span>{fmtDataLonga(selDay)}</span></div>
-            <button className="btn btn-primary btn-sm" onClick={() => quickAdd(selDay, '')}><Plus size={15} /> Evento</button>
           </header>
           {(byDay[selDay] || []).length === 0
             ? <p className="muted small day-empty">Nenhum evento neste dia.{isDesktop ? ' Dê dois cliques num dia para criar.' : ''}</p>
@@ -283,6 +283,13 @@ export default function Eventos() {
 
       <button className="fab show-sm" onClick={() => quickAdd()} aria-label="Novo evento"><Plus size={26} /></button>
 
+      {dayPop && (
+        <Sheet open onClose={() => setDayPop(null)} title={relDia(dayPop) || DIAS_SEMANA[dateFromISO(dayPop).getDay()]} subtitle={fmtDataLonga(dayPop)} size="sm">
+          {(byDay[dayPop] || []).length === 0
+            ? <p className="muted small day-empty">Nenhum evento neste dia.</p>
+            : <div className="ag-items">{(byDay[dayPop] || []).map(({ ev, occStart, occEnd }) => <EventRow key={ev.id + occStart} ev={ev} occStart={occStart} occEnd={occEnd} day={dayPop} list={listOfEv(ev)} onClick={() => { setDayPop(null); openEv(ev, occStart); }} />)}</div>}
+        </Sheet>
+      )}
       {form && <EventForm initial={form} onClose={(saved) => { setForm(null); if (saved !== true && formBack) setViewing(formBack); setFormBack(null); }} />}
       {viewing && <EventView ev={viewing.ev} occStart={viewing.occStart} list={listOfEv(viewing.ev)} onClose={() => setViewing(null)}
         onEdit={() => { setFormBack(viewing); setForm(viewing.ev); setViewing(null); }}
