@@ -1,7 +1,7 @@
 // Cartões de crédito: detalhe da fatura, lançamento de compras e cadastro do cartão.
 import { useState } from 'react';
 import { CreditCard, Plus, Pencil, Trash2, Tags, Upload, Check, FileText, LoaderCircle, ChevronLeft, ChevronRight } from 'lucide-react';
-import { fmtBRL, fmtNum, parseUserMoney, todayISO, isoFromDate, addDays, fmtDataCurta, uid } from '../lib/utils';
+import { fmtBRL, fmtNum, parseUserMoney, todayISO, fmtDataCurta, uid } from '../lib/utils';
 import { catsOf, catOf, parseCat, encodeCat, labelOf, withCatPatch } from '../lib/expenseCats';
 import { situacaoLimite, pagamentosDaFatura, importarItens, sameFatura, dataNaFatura, faturaAtual, faturaDaCompra, itensDaFatura, faturaLabel, stepFatura, cmpFatura, limiteUsado, catsPessoais, parcelasDa, FREQ_LBL } from '../lib/cards';
 import { Sheet, Field, Stepper, ColorSwatches, Empty } from '../components/ui';
@@ -42,9 +42,9 @@ export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClos
   return (
     <Sheet open onClose={onClose} title={card.nome} subtitle="Cartão de crédito" size="lg"
       footer={<>
-        <button className="btn btn-ghost mr-auto" onClick={() => setCatsOpen({})}><Tags size={16} /><span className="hide-sm">Categorias</span></button>
-        <button className="btn btn-ghost" onClick={() => setEditing(!editing)}><Pencil size={16} /><span className="hide-sm">Editar cartão</span></button>
-        <button className="btn btn-ghost" onClick={() => setImportOpen(true)} title="Importar a fatura (PDF ou CSV)"><Upload size={16} /><span className="hide-sm">Importar fatura</span></button>
+        <button className="icon-btn icon-btn-outline ml-auto" onClick={() => setCatsOpen({})} title="Categorias" aria-label="Categorias"><Tags size={17} /></button>
+        <button className={`icon-btn icon-btn-outline ${editing ? 'on' : ''}`} onClick={() => setEditing(!editing)} title="Editar cartão" aria-label="Editar cartão"><Pencil size={17} /></button>
+        <button className="icon-btn icon-btn-outline" onClick={() => setImportOpen(true)} title="Importar fatura (PDF ou CSV)" aria-label="Importar fatura"><Upload size={17} /></button>
         <button className="btn btn-primary" onClick={() => setCompraSheet({ fatura: fat })}><Plus size={16} /> {cmpFatura(fat, atual) === 0 ? 'Lançar compra' : `Lançar em ${faturaLabel(fat)}`}</button>
       </>}>
       {editing ? (
@@ -160,7 +160,6 @@ export function CompraSheet({ compra, fatura, card, cards, settings, onClose, on
   const subs = catObj?.subs || [];
   const subObj = subs.find((x) => x.id === sub);
   const isOutros = cat === 'outros';
-  const yest = isoFromDate(addDays(new Date(), -1));
   const first = fatSel || faturaDaCompra(cardSel, data);
   const lim = situacaoLimite(cardSel, (settings.compras || []).filter((c) => c.id !== compra?.id));
   const prev = n > 0 && !recorrente ? parcelasDa(cardSel, { valor: n, parcelas, data, fatura: first }) : [];
@@ -272,13 +271,7 @@ export function CompraSheet({ compra, fatura, card, cards, settings, onClose, on
           <button type="button" className="btn-link small add-sub-link" onClick={() => onManageCats(catObj.id)}><Plus size={12} /> Criar subcategorias para {catObj.nome}</button>
         )}
         <Field label="Observações (opcional)"><textarea className="input" rows={2} placeholder="Detalhes da compra" value={obs} onChange={(e) => setObs(e.target.value)} /></Field>
-        <Field label="Data da compra">
-          <div className="chip-wrap">
-            <button type="button" className={`chip ${data === todayISO() ? 'on' : ''}`} onClick={() => setData(todayISO())}>Hoje</button>
-            <button type="button" className={`chip ${data === yest ? 'on' : ''}`} onClick={() => setData(yest)}>Ontem</button>
-            <input className="input input-sm date-chip" type="date" value={data} onChange={(e) => setData(e.target.value || todayISO())} aria-label="Outra data" />
-          </div>
-        </Field>
+        <Field label="Data da compra"><input className="input date-field" type="date" value={data} onChange={(e) => setData(e.target.value || todayISO())} /></Field>
         {cardSel.limite > 0 && (
           <p className={`pay-info lim-info lim-${n > lim.livre ? 'estourado' : lim.nivel}`}>
             {n > lim.livre

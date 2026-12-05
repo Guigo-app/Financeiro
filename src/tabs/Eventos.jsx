@@ -2,12 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, Images, Paperclip, FileText, Download, Plus, MapPin, Clock, Repeat, Link as LinkIcon, Pencil, Trash2, Copy, Crown, ImagePlus, X, ChevronLeft, ChevronRight, ArrowLeft, Users, Lock, ExternalLink, CalendarDays, LoaderCircle, FolderPlus } from 'lucide-react';
 import { useApp } from '../lib/store';
 import { attachInfo, fmtSize, openAttachment, downloadAttachment, blobUrlFor, readAsDataURL } from '../lib/attachments';
-import { supabase } from '../lib/supabase';
 import {
   MESES_LONGOS, DIAS_SEMANA, todayISO, isoFromDate, dateFromISO, daysInMonth, eventsByDay, fmtDataLonga, relDia, isoToBR,
   descreverRepeticao, compressImage, uid, sameUser, addDays, occurrences,
 } from '../lib/utils';
-import { Sheet, Field, Segmented, Stepper, ColorSwatches, EmojiPicker, Empty, UserChips, Avatar } from '../components/ui';
+import { Sheet, Field, Segmented, Stepper, ColorSwatches, EmojiPicker, Empty, UserChips, Avatar, Icone } from '../components/ui';
+import { isImagemIcone } from '../lib/emojis';
+
+const icoTxt = (v) => (isImagemIcone(v) ? '' : v || '');
 import { useToast, useConfirm } from '../lib/hooks';
 
 const listKey = (owner, nome) => `${owner}::${nome}`.toLowerCase();
@@ -111,6 +113,20 @@ export default function Eventos() {
     return a.getMonth() === b.getMonth() ? `${a.getDate()}–${b.getDate()} ${MESES_CURTOS[b.getMonth()]} ${b.getFullYear()}` : `${a.getDate()} ${MESES_CURTOS[a.getMonth()]} – ${b.getDate()} ${MESES_CURTOS[b.getMonth()]}`;
   };
 
+  // Calendário no computador: ocupa só a altura da tela (sem rolar), com o dia ao lado
+  useEffect(() => {
+    if (mode !== 'mes' || openList || special) return;
+    const fit = () => {
+      const el = document.querySelector('.cal-wrap');
+      if (!el) return;
+      const top = el.getBoundingClientRect().top;
+      el.style.setProperty('--cal-h', `${Math.max(460, window.innerHeight - top - 20)}px`);
+    };
+    const id = requestAnimationFrame(fit);
+    window.addEventListener('resize', fit);
+    return () => { cancelAnimationFrame(id); window.removeEventListener('resize', fit); };
+  });
+
   // ---------- Renderizações ----------
   const renderAgenda = (from, to, emptyText) => {
     const days = [];
@@ -152,7 +168,7 @@ export default function Eventos() {
                 <span className="cal-evs">
                   {evs.slice(0, 3).map(({ ev, occStart }) => (
                     <span key={ev.id + occStart} className={`cal-chip ${occStart !== k ? 'cont' : ''}`} style={{ '--c': ev.color || 'var(--brand)' }}>
-                      <span className="cal-chip-ico">{ev.icon}</span><span className="cal-chip-name">{ev.startTime && occStart === k ? `${ev.startTime} ` : ''}{ev.nome}</span>
+                      <span className="cal-chip-ico"><Icone v={ev.icon} /></span><span className="cal-chip-name">{ev.startTime && occStart === k ? `${ev.startTime} ` : ''}{ev.nome}</span>
                     </span>
                   ))}
                   {evs.length > 3 && <span className="cal-more">+{evs.length - 3}</span>}
@@ -181,7 +197,7 @@ export default function Eventos() {
         const on = !hidden.includes(k);
         return (
           <button key={k} className={`chip chip-list ${on ? 'on' : 'off'}`} style={{ '--c': l.color || 'var(--brand)' }} onClick={() => setHidden(on ? [...hidden, k] : hidden.filter((x) => x !== k))} title={on ? 'Ocultar esta lista' : 'Mostrar esta lista'}>
-            <span>{l.icon || '📁'}</span>{l.nome}{!l.mine && <Users size={12} />}
+            <span><Icone v={l.icon || '📁'} /></span>{l.nome}{!l.mine && <Users size={12} />}
           </button>
         );
       })}
@@ -203,7 +219,7 @@ export default function Eventos() {
           <>
             <button className="icon-btn icon-btn-outline" onClick={() => setOpenList(null)} aria-label="Voltar"><ArrowLeft size={18} /></button>
             <div className="toolbar-title">
-              <h2><span className="emoji-inline">{currentList?.icon || '🌟'}</span> {currentList?.nome || 'Todos os eventos'}</h2>
+              <h2><span className="emoji-inline"><Icone v={currentList?.icon || '🌟'} /></span> {currentList?.nome || 'Todos os eventos'}</h2>
               {currentList && !currentList.mine && <span className="muted small">de {currentList.owner}</span>}
             </div>
           </>
@@ -355,7 +371,7 @@ function TimeGrid({ days, byDay, onSlot, onOpen, onDayClick, swipe }) {
           {allDay.map((list, i) => (
             <div key={days[i]} className="tg-allday-col">
               {list.map(({ ev, occStart }) => (
-                <button key={ev.id + occStart} className="tg-chip" style={{ '--c': ev.color || 'var(--brand)' }} onClick={() => onOpen(ev, occStart)}>{ev.icon} {ev.nome}</button>
+                <button key={ev.id + occStart} className="tg-chip" style={{ '--c': ev.color || 'var(--brand)' }} onClick={() => onOpen(ev, occStart)}><Icone v={ev.icon} /> {ev.nome}</button>
               ))}
             </div>
           ))}
@@ -375,7 +391,7 @@ function TimeGrid({ days, byDay, onSlot, onOpen, onDayClick, swipe }) {
                   return (
                     <button key={x.ev.id + x.occStart} className={`tg-ev ${h < 40 ? 'short' : ''}`} style={{ '--c': x.ev.color || 'var(--brand)', top: (x.s / 60) * HOUR_PX, height: h, left: `calc(${(x.col / x.cols) * 100}% + 2px)`, width: `calc(${100 / x.cols}% - 4px)` }}
                       onClick={(e) => { e.stopPropagation(); onOpen(x.ev, x.occStart); }}>
-                      <strong>{x.ev.icon} {x.ev.nome}{x.ev.imagens?.length > 0 && <Paperclip size={11} className="tg-cam" />}</strong>
+                      <strong><Icone v={x.ev.icon} /> {x.ev.nome}{x.ev.imagens?.length > 0 && <Paperclip size={11} className="tg-cam" />}</strong>
                       <small>{x.ev.startTime}{x.ev.endTime ? `–${x.ev.endTime}` : ''}{x.ev.lugar ? ` · ${x.ev.lugar}` : ''}</small>
                     </button>
                   );
@@ -395,7 +411,7 @@ function EventRow({ ev, occStart, occEnd, day, list, onClick, showDate }) {
   const multi = occStart !== occEnd;
   return (
     <button className="ev-row" style={{ '--c': ev.color || 'var(--brand)' }} onClick={onClick}>
-      <span className="ev-ico">{ev.icon}</span>
+      <span className="ev-ico"><Icone v={ev.icon} /></span>
       <span className="ev-text">
         <strong>{ev.nome}</strong>
         <small>
@@ -407,7 +423,7 @@ function EventRow({ ev, occStart, occEnd, day, list, onClick, showDate }) {
       <span className="ev-meta">
         {ev.repeatType && ev.repeatType !== 'nenhum' && <Repeat size={14} className="muted" />}
         {!ev.mine && <Avatar name={ev.ownerName} username={ev.owner} size={20} />}
-        {list && <span className="ev-list">{list.icon}</span>}
+        {list && <span className="ev-list"><Icone v={list.icon} /></span>}
         {ev.imagens?.length > 0 && (() => {
           const atts = ev.imagens.map(attachInfo);
           const img = atts.find((a) => a.isImage);
@@ -430,7 +446,7 @@ function ListsGrid({ myLists, sharedLists, allEvents, onOpen, onNew }) {
     const n = count(k);
     return (
       <button key={k} className={`list-card ${l ? '' : 'list-all'}`} style={{ '--c': l?.color || 'var(--brand)' }} onClick={() => onOpen(k)}>
-        <span className="list-emoji">{l?.icon || '🌟'}</span>
+        <span className="list-emoji"><Icone v={l?.icon || '🌟'} /></span>
         <strong>{l?.nome || 'Todos os eventos'}</strong>
         <small>{n ? `${n} nos próximos 30 dias` : 'Nada nos próximos 30 dias'}</small>
         {l && (l.mine ? (l.sharedWith?.length ? <span className="list-tag"><Users size={12} /> {l.sharedWith.length}</span> : <span className="list-tag"><Lock size={12} /></span>)
@@ -503,14 +519,14 @@ function EventForm({ initial, onClose }) {
       footer={<><button className="btn btn-ghost" onClick={onClose}>Cancelar</button><button className="btn btn-primary" onClick={save} disabled={uploading}>Salvar</button></>}>
       <div className="form">
         <div className="ident-row">
-          <EmojiPicker value={ev.icon} onChange={(icon) => set({ icon })} color={ev.color} />
+          <EmojiPicker value={ev.icon} onChange={(icon) => set({ icon })} color={ev.color} allowImage />
           <Field label="Nome" className="grow"><input className="input" placeholder="Ex: Aniversário da Ana" value={ev.nome} onChange={(e) => set({ nome: e.target.value })} /></Field>
         </div>
         <Field label="Cor"><ColorSwatches value={ev.color} onChange={(color) => set({ color })} /></Field>
         <div className="grid-2">
           <Field label="Lista">
             <select className="input" value={ev.categoria} onChange={(e) => set({ categoria: e.target.value })}>
-              {data.categorias_eventos.map((c) => <option key={c.id} value={c.nome}>{c.icon} {c.nome}{c.sharedWith?.length ? ' · compartilhada' : ''}</option>)}
+              {data.categorias_eventos.map((c) => <option key={c.id} value={c.nome}>{icoTxt(c.icon)} {c.nome}{c.sharedWith?.length ? ' · compartilhada' : ''}</option>)}
             </select>
           </Field>
           <Field label="Local (opcional)"><input className="input" placeholder="Endereço ou nome do lugar" value={ev.lugar} onChange={(e) => set({ lugar: e.target.value })} /></Field>
@@ -579,7 +595,7 @@ function EventForm({ initial, onClose }) {
 }
 
 function EventView({ ev, occStart, list, onClose, onEdit, onDuplicate }) {
-  const { update, loggedUser, eventRsvps, setEventRsvps, appUsers, fullName } = useApp();
+  const { update, loggedUser, eventRsvps, appUsers, fullName } = useApp();
   const toast = useToast();
   const confirm = useConfirm();
   const [lightbox, setLightbox] = useState(null);
@@ -587,16 +603,9 @@ function EventView({ ev, occStart, list, onClose, onEdit, onDuplicate }) {
   const imgs = atts.filter((a) => a.isImage);
   const docs = atts.filter((a) => !a.isImage);
   const mine = sameUser(ev.owner, loggedUser);
-  const myRsvp = eventRsvps.find((r) => r.event_id === ev.id && sameUser(r.username, loggedUser))?.status;
   const guests = Array.from(new Set([...(list?.sharedWith || []), ...(ev.sharedWith || [])])).filter((g) => !sameUser(g, ev.owner));
   const rep = descreverRepeticao(ev);
 
-  const rsvp = async (status) => {
-    const row = { event_id: ev.id, username: loggedUser, status };
-    setEventRsvps((prev) => [...prev.filter((r) => !(r.event_id === ev.id && sameUser(r.username, loggedUser))), row]);
-    const { error } = await supabase.from('app_rsvps').upsert(row, { onConflict: 'event_id, username' });
-    if (error) toast('Não consegui salvar sua resposta.', { type: 'error' });
-  };
   const del = async () => {
     const ok = await confirm({ title: `Excluir "${ev.nome}"?`, message: rep ? 'Todas as repetições deste evento serão excluídas.' : 'Essa ação não pode ser desfeita.', danger: true, confirmLabel: 'Excluir' });
     if (!ok) return;
@@ -618,14 +627,13 @@ function EventView({ ev, occStart, list, onClose, onEdit, onDuplicate }) {
   };
 
   return (
-    <Sheet open onClose={onClose} title={ev.nome} subtitle={list ? `${list.icon} ${list.nome}` : 'Evento'} size="md"
-      icon={<span className="sheet-emoji" style={{ '--c': ev.color }}>{ev.icon}</span>}
+    <Sheet open onClose={onClose} title={ev.nome} subtitle={list ? `${icoTxt(list.icon)} ${list.nome}` : 'Evento'} size="md"
+      icon={<span className="sheet-emoji" style={{ '--c': ev.color }}><Icone v={ev.icon} /></span>}
       footer={mine ? <>
         <button className="btn btn-danger-soft mr-auto" onClick={del}><Trash2 size={16} /> Excluir</button>
         <button className="btn btn-ghost" onClick={onDuplicate}><Copy size={16} /> Duplicar</button>
         <button className="btn btn-primary" onClick={onEdit}><Pencil size={16} /> Editar</button>
       </> : null}>
-      {!mine && <div className="invite-banner"><Crown size={15} /> Convite de <strong>{ev.ownerName || ev.owner}</strong></div>}
       <ul className="detail-list">
         <li><CalendarDays size={18} /><span>{fmtWhen()}{rep && <small><Repeat size={12} /> {rep}{ev.repeatEndType === 'data' && ev.repeatEndDate ? ` até ${isoToBR(ev.repeatEndDate)}` : ''}</small>}</span></li>
         {ev.lugar && <li><MapPin size={18} /><a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ev.lugar)}`} target="_blank" rel="noreferrer">{ev.lugar} <ExternalLink size={12} /></a></li>}
@@ -639,15 +647,6 @@ function EventView({ ev, occStart, list, onClose, onEdit, onDuplicate }) {
           )}
           {imgs.length > 1 && <div className="img-strip">{imgs.slice(1).map((a) => <button key={a.src.slice(-40) + a.name} className="img-thumb" onClick={() => setLightbox(atts.indexOf(a))}><img src={a.src} alt={a.name} loading="lazy" /></button>)}</div>}
           {docs.length > 0 && <FileList files={docs} onPreview={(a) => setLightbox(atts.indexOf(a))} />}
-        </div>
-      )}
-      {!mine && (
-        <div className="rsvp">
-          <span className="field-label">Você vai?</span>
-          <div className="rsvp-btns">
-            <button className={`btn ${myRsvp === 'confirmado' ? 'btn-yes' : 'btn-ghost'}`} onClick={() => rsvp('confirmado')}>✅ Vou</button>
-            <button className={`btn ${myRsvp === 'negado' ? 'btn-no' : 'btn-ghost'}`} onClick={() => rsvp('negado')}>❌ Não vou</button>
-          </div>
         </div>
       )}
       {(guests.length > 0 || !mine) && (
@@ -716,7 +715,7 @@ function ListSheet({ list, onClose, onDeleted }) {
       </>}>
       <div className="form">
         <div className="ident-row">
-          <EmojiPicker value={icon} onChange={setIcon} color={color} />
+          <EmojiPicker value={icon} onChange={setIcon} color={color} allowImage />
           <Field label="Nome" className="grow" error={error}><input className="input" placeholder="Ex: Viagens, Aniversários" value={nome} onChange={(e) => { setNome(e.target.value); setError(''); }} /></Field>
         </div>
         <Field label="Cor"><ColorSwatches value={color} onChange={setColor} /></Field>
@@ -815,7 +814,7 @@ function SearchView({ events, listOfEv, onOpen }) {
 function PhotosView({ events, onOpen }) {
   const [lb, setLb] = useState(null);
   const groups = events.filter((ev) => ev.imagens?.length).map((ev) => ({ ev, date: ev.startDate, atts: ev.imagens.map(attachInfo) })).sort((a, b) => b.date.localeCompare(a.date));
-  const flat = groups.flatMap(({ ev, date, atts }) => atts.map((a) => ({ ...a, ev, date, caption: `${ev.icon} ${ev.nome} · ${a.isImage ? fmtDataCurtaEv(date) : a.name}` })));
+  const flat = groups.flatMap(({ ev, date, atts }) => atts.map((a) => ({ ...a, ev, date, caption: `${icoTxt(ev.icon)} ${ev.nome} · ${a.isImage ? fmtDataCurtaEv(date) : a.name}` })));
   if (!flat.length) return <Empty icon="🖼️" title="Nenhuma foto ou arquivo ainda" text="Adicione imagens ou documentos ao criar ou editar um evento — eles aparecem aqui reunidos." />;
   const nImg = flat.filter((a) => a.isImage).length;
   return (
@@ -824,7 +823,7 @@ function PhotosView({ events, onOpen }) {
       {groups.map(({ ev, date, atts }) => (
         <section key={ev.id + ev.owner} className="photo-group">
           <button className="photo-head" onClick={() => onOpen(ev, date)} style={{ '--c': ev.color || 'var(--brand)' }}>
-            <span className="ev-ico">{ev.icon}</span>
+            <span className="ev-ico"><Icone v={ev.icon} /></span>
             <span className="ev-text"><strong>{ev.nome}</strong><small>{fmtDataCurtaEv(date)}{ev.lugar ? ` · ${ev.lugar}` : ''}</small></span>
             <ChevronRight size={16} className="muted" />
           </button>

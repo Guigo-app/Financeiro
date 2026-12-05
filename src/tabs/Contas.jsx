@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { ArrowLeft, Plus, Pencil, Search, Check, HandCoins, ArrowRight, Trash2, LogOut, LoaderCircle, CircleCheck, Tags, X, Copy, ChevronDown } from 'lucide-react';
 import { useApp } from '../lib/store';
 import { supabase } from '../lib/supabase';
-import { fmtBRL, parseUserMoney, todayISO, isoToBR, brToISO, MESES_LONGOS, sameUser, fmtDataCurta, fmtNum, isoFromDate, addDays, uid } from '../lib/utils';
+import { fmtBRL, parseUserMoney, todayISO, isoToBR, brToISO, MESES_LONGOS, sameUser, fmtDataCurta, fmtNum, uid } from '../lib/utils';
 import { catsOf, catOf, isMissingColumn, CATEGORIAS_SQL, parseCat, encodeCat, labelOf, withCatPatch, isDefaultCat } from '../lib/expenseCats';
 import { participantes, calcBalances, simplify } from '../lib/split';
 import { Sheet, Field, Segmented, ColorSwatches, EmojiPicker, Avatar, AvatarStack, Empty, UserChips, Icone } from '../components/ui';
@@ -228,7 +228,7 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
         <div className="contas-main">
           {shown.length === 0 ? (
             <Empty icon={q || catFilter ? '🔎' : '🧾'} title={q || catFilter ? 'Nada encontrado' : period === 'atual' ? 'Nenhum lançamento este mês' : 'Nenhum lançamento aqui'}
-              action={!q && period === 'atual' && <button className="btn btn-primary hide-sm" onClick={() => setExpSheet({})}><Plus size={16} /> Lançar gasto</button>} />
+/>
           ) : byMonth.map((g) => (
             <section key={g.key} className="exp-month">
               <header><span>{g.label}</span><span className="num muted">{fmtBRL(g.total)} em gastos</span></header>
@@ -311,6 +311,12 @@ function PaymentSheet({ pay, grupo, members, transfers, onClose }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const n = parseUserMoney(valor) || 0;
+  // o campo já vem com o total pendente entre as duas pessoas; se o usuário editar, vale o que ele digitou
+  const trocaPessoas = (f, t) => {
+    if (pay) return;
+    const d = transfers.find((x) => sameUser(x.from, f) && sameUser(x.to, t))?.amount || 0;
+    setValor(d ? fmtNum(d) : '');
+  };
   const who = (u) => (sameUser(u, loggedUser) ? 'você' : userName(u));
   const restante = Math.max(0, devido + (pay && sameUser(pay.paid_by, from) && sameUser(payTo(pay), to) ? Number(pay.amount) : 0) - n);
 
@@ -336,7 +342,7 @@ function PaymentSheet({ pay, grupo, members, transfers, onClose }) {
     toast('Pagamento excluído.');
     onClose();
   };
-  const people = members.map((m) => ({ ...m, you: sameUser(m.username, loggedUser) }));
+  const people = members;
   return (
     <Sheet open onClose={onClose} title={pay ? 'Editar pagamento' : 'Registrar pagamento'} subtitle={isImagemIcone(grupo.icone) ? grupo.nome : `${grupo.icone} ${grupo.nome}`}
       footer={<>
@@ -345,24 +351,13 @@ function PaymentSheet({ pay, grupo, members, transfers, onClose }) {
         <button className="btn btn-primary" onClick={save} disabled={saving}>{saving && <LoaderCircle size={16} className="spin" />}{pay ? 'Salvar' : 'Registrar'}</button>
       </>}>
       <div className="form">
-        <Field label="Quem pagou?"><UserChips users={people} selected={[from]} onToggle={(u) => { setFrom(u); setError(''); }} /></Field>
-        <Field label="Para quem?"><UserChips users={people.filter((p) => !sameUser(p.username, from))} selected={[to]} onToggle={(u) => { setTo(u); setError(''); }} /></Field>
+        <Field label="Quem pagou?"><UserChips users={people} selected={[from]} onToggle={(u) => { const t = sameUser(u, to) ? members.find((m) => !sameUser(m.username, u))?.username || '' : to; setFrom(u); setTo(t); trocaPessoas(u, t); setError(''); }} /></Field>
+        <Field label="Para quem?"><UserChips users={people.filter((p) => !sameUser(p.username, from))} selected={[to]} onToggle={(u) => { setTo(u); trocaPessoas(from, u); setError(''); }} /></Field>
         <Field label="Quanto?" hint={devido > 0 ? `${who(from)} deve ${fmtBRL(devido)} a ${who(to)} hoje.` : `${who(from)} não deve nada a ${who(to)} agora.`}>
           <div className="input-affix input-lg"><span className="affix">R$</span><input className="input num" inputMode="decimal" placeholder="0,00" value={valor} onChange={(e) => { setValor(e.target.value); setError(''); }} data-autofocus /></div>
         </Field>
-        {devido > 0 && !pay && (
-          <div className="chip-wrap">
-            <button type="button" className="chip" onClick={() => setValor(fmtNum(devido))}>Tudo ({fmtBRL(devido)})</button>
-            <button type="button" className="chip" onClick={() => setValor(fmtNum(Math.round(devido * 50) / 100))}>Metade</button>
-          </div>
-        )}
-        {n > 0 && devido > 0 && <p className="pay-info">{restante > 0.005 ? <>Depois deste pagamento ainda ficam <strong>{fmtBRL(restante)}</strong> em aberto.</> : <>Com este pagamento, fica <strong>tudo certo</strong> entre vocês. 🎉</>}</p>}
-        <Field label="Data">
-          <div className="chip-wrap">
-            <button type="button" className={`chip ${date === todayISO() ? 'on' : ''}`} onClick={() => setDate(todayISO())}>Hoje</button>
-            <input className="input input-sm date-chip" type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Data" />
-          </div>
-        </Field>
+        {n > 0 && restante > 0.005 && <p className="pay-info">Depois deste pagamento ainda ficam <strong>{fmtBRL(restante)}</strong> em aberto.</p>}
+        <Field label="Data"><input className="input date-field" type="date" value={date} onChange={(e) => setDate(e.target.value || todayISO())} /></Field>
         <Field label="Observação (opcional)"><input className="input" placeholder="Ex: Pix, dinheiro…" value={nota} onChange={(e) => setNota(e.target.value)} /></Field>
         {error && <div className="alert alert-error">{error}</div>}
       </div>
@@ -412,7 +407,6 @@ function ExpenseSheet({ exp, grupo, members, onClose, onDelete, onManageCats }) 
   const subObj = subs.find((x) => x.id === sub);
   const autoTitle = subObj?.nome || (sub === '__outro' && outro.trim()) || catObj?.nome || '';
   const isOutros = cat === 'outros';
-  const yest = isoFromDate(addDays(new Date(), -1));
 
   const chooseCat = (id) => { setCat(cat === id ? '' : id); setSub(''); setOutro(''); setGuardar(false); setError(''); };
 
@@ -457,7 +451,7 @@ function ExpenseSheet({ exp, grupo, members, onClose, onDelete, onManageCats }) 
 
   const splitOptions = [
     { value: '50_50', label: 'Igual entre todos' },
-    { value: '100', label: 'Só os outros' },
+    ...(members.length > 2 ? [{ value: '100', label: 'Só os outros' }] : []),
     ...members.map((m) => ({ value: `100_${m.username}`, label: `Só ${sameUser(m.username, loggedUser) ? 'eu' : m.name.split(' ')[0]}` })),
   ];
 
@@ -509,15 +503,9 @@ function ExpenseSheet({ exp, grupo, members, onClose, onDelete, onManageCats }) 
             <input className="input" placeholder="Ex: Presente, conserto, taxa…" value={title === 'Outros' ? '' : title} onChange={(e) => { setTitle(e.target.value); setError(''); }} />
           </Field>
         )}
-        <Field label="Data">
-          <div className="chip-wrap">
-            <button type="button" className={`chip ${date === todayISO() ? 'on' : ''}`} onClick={() => setDate(todayISO())}>Hoje</button>
-            <button type="button" className={`chip ${date === yest ? 'on' : ''}`} onClick={() => setDate(yest)}>Ontem</button>
-            <input className="input input-sm date-chip" type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Outra data" />
-          </div>
-        </Field>
+        <Field label="Data"><input className="input date-field" type="date" value={date} onChange={(e) => setDate(e.target.value || todayISO())} /></Field>
         <Field label="Quem pagou?">
-          <UserChips users={members.map((m) => ({ ...m, you: sameUser(m.username, loggedUser) }))} selected={[paidBy]} onToggle={setPaidBy} emptyText="Adicione participantes ao grupo." />
+          <UserChips users={members} selected={[paidBy]} onToggle={setPaidBy} emptyText="Adicione participantes ao grupo." />
         </Field>
         <Field label="Dividir" hint={n > 0 ? `${parts.length} pessoa(s) · ${fmtBRL(per)} cada` : undefined}>
           <div className="chip-wrap">
@@ -614,9 +602,6 @@ export function CategoriesSheet({ grupo, focusId, onClose, onSave }) {
           </li>
         ))}
       </ul>
-      {(grupo.categorias || []).some((c) => c.hidden) && (
-        <button className="btn btn-link btn-sm" onClick={() => persist((grupo.categorias || []).map((c) => { const { hidden, ...rest } = c; void hidden; return rest; }))}>Restaurar categorias padrão excluídas</button>
-      )}
       {editCat ? (
         <div className="card-form">
           <div className="ident-row">

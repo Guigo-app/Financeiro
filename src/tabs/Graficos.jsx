@@ -41,7 +41,7 @@ export default function Graficos() {
     const saldos = meses.map((mes) => saldoMes(mes));
     return meses.map((mes, i) => ({
       mes: meses.length === 1 ? MESES_LONGOS[MESES.indexOf(mes)] : mes, Rendas: tot(mes, 'Rendas'), Despesas: tot(mes, 'Gastos'), Investimentos: tot(mes, 'Investimentos'),
-      Saldo: saldos[i], Acumulado: saldos.slice(0, i + 1).reduce((x, y) => x + y, 0),
+      Saldo: saldos[i],
     }));
   }, [data, ano, periodo]); // eslint-disable-line react-hooks/exhaustive-deps
 
