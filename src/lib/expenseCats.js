@@ -52,8 +52,9 @@ export function encodeCat(cat, sub, text) {
 export function labelOf(grupo, value) {
   const p = parseCat(value);
   const c = catOf(grupo, p.cat) || catOf(grupo, 'outros');
-  const subName = p.sub ? c.subs?.find((s) => s.id === p.sub)?.nome || '' : p.text;
-  return { cat: c, subName, key: p.cat || 'outros', subKey: p.sub || (p.text ? `=${p.text.toLowerCase()}` : '') };
+  const subObj = p.sub ? c.subs?.find((s) => s.id === p.sub) : null;
+  const subName = p.sub ? subObj?.nome || '' : p.text;
+  return { cat: c, subName, subIcone: subObj?.icone || '', icone: subObj?.icone || c.icone, key: p.cat || 'outros', subKey: p.sub || (p.text ? `=${p.text.toLowerCase()}` : '') };
 }
 
 // Atualiza (ou cria) a personalização de uma categoria no grupo

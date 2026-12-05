@@ -11,7 +11,7 @@ import { periodsOf, isOnCard, PAGAMENTOS } from '../lib/periods';
 
 // Cores para pintar células (tons claros, como marca-texto)
 const PINTURAS = ['#FEF08A', '#BBF7D0', '#BFDBFE', '#FBCFE8', '#FED7AA', '#DDD6FE', '#FECACA', '#E2E8F0'];
-import { Sheet, ActionList, Field, Segmented, Stepper, ColorSwatches, Empty } from '../components/ui';
+import { Sheet, ActionList, Field, Segmented, Stepper, ColorSwatches, Empty, Icone } from '../components/ui';
 import { useToast, useConfirm, useLongPress } from '../lib/hooks';
 import { PagamentoSheet, CardSheet, CardForm, ImportSheet, CompraSheet } from './Cartoes';
 import { CategoriesSheet } from './Contas';
@@ -793,6 +793,43 @@ export default function Planilha() {
       })}
     </span>
   );
+  // Celular, visão Mês: itens de uma categoria (abre ao tocar no bloco da categoria)
+  const listaItensMes = (s) => {
+    const items = categorias[s.key] || [];
+    return (
+                  <ul className="mlist">
+                    {s.key === 'Rendas' && REMANESCENTE && (
+                      <li className="mrow carry-row"><span className="mcheck on"><Undo2 size={13} /></span><span className="mname"><span>Saldo anterior</span><small>Confirmado dos períodos anteriores</small></span><strong className="num minput-static">{fmtBRL(carry[pIdx])}</strong></li>
+                    )}
+                    {items.map((it) => {
+                      const c = isChecked(cur.key, it);
+                      const n = nota(cur.key, it);
+                      const card = cardOfItem(it);
+                      const invoiceOf = cardByInvoice(it);
+                      const mi = metaInfo(it);
+                      return (
+                        <li key={it} className={`mrow ${c ? 'done' : ''} ${card ? 'on-card' : ''}`} style={{ '--ic': itemColors[s.key]?.[it] || s.color }}>
+                          <button className={`mcheck ${c ? 'on' : ''}`} onClick={() => toggleCheck(cur.key, it)} aria-label={c ? `Desmarcar ${it}` : `Marcar ${it} como ${s.feito}`}>{c && <Check size={14} strokeWidth={3.5} />}</button>
+                          <button className="mname" onClick={() => setCellSheet({ tipo: s.key, item: it, pIdx })}>
+                            <span>{it}</span>
+                            {(n || card || invoiceOf || settings.itens?.[it]?.reserva) && (
+                              <small>
+                                {invoiceOf && <span className="tag"><CreditCard size={11} /> fatura</span>}
+                                {card && <span className="tag"><CreditCard size={11} /> {card.nome}</span>}
+                                {settings.itens?.[it]?.reserva && <span className="tag"><Reserve size={11} /> reserva</span>}
+                                {n && <><StickyNote size={11} /> {n}</>}
+                              </small>
+                            )}
+                            {mi && <span className="meta-line"><span className="meta-bar"><span style={{ width: `${mi.pct}%` }} /></span>{mi.pct}% de {fmtBRL(mi.meta)}</span>}
+                          </button>
+                          {invoiceOf && lockedInvoice(it) ? <button className="minput num cell-locked" onClick={() => abrirFatura(invoiceOf, cur)}>{raw(cur.key, it) || '0,00'}</button> : moneyInput(cur.key, it, 'minput num', `Valor de ${it}`)}
+                        </li>
+                      );
+                    })}
+                    {items.length === 0 && <li className="mrow-empty">Nenhum item em {s.label.toLowerCase()}.</li>}
+                  </ul>
+    );
+  };
   const monthsOfBlock = shownMonths.map((nome, k) => {
     const mi = blockStart + k;
     const pis = shown.filter(({ p }) => p.mes === mi);
@@ -942,7 +979,7 @@ export default function Planilha() {
   );
   const abaTabs = !focus && (
     <div className="pl-tabs" role="tablist">
-      <button role="tab" aria-selected={aba === 'planilha'} className={aba === 'planilha' ? 'on' : ''} onClick={() => setAba('planilha')}><Table2 size={16} /> Lançamentos</button>
+      <button role="tab" aria-selected={aba === 'planilha'} className={aba === 'planilha' ? 'on' : ''} onClick={() => setAba('planilha')}><Table2 size={16} /> Planilha</button>
       <button role="tab" aria-selected={aba === 'cartoes'} className={aba === 'cartoes' ? 'on' : ''} onClick={() => setAba('cartoes')}><CreditCard size={16} /> Cartões</button>
       <button role="tab" aria-selected={aba === 'resumo'} className={aba === 'resumo' ? 'on' : ''} onClick={() => setAba('resumo')}><ChartPie size={16} /> Resumo</button>
     </div>
@@ -1033,7 +1070,7 @@ export default function Planilha() {
                     return (
                       <li key={x.id} className="exp-row">
                         <button className="exp-main" onClick={() => setCompraEdit({ compra: x, card })}>
-                          <span className="exp-cat" style={{ '--c': l.cat.cor }}>{l.cat.icone}</span>
+                          <span className="exp-cat" style={{ '--c': l.cat.cor }}><Icone v={l.icone} /></span>
                           <span className="exp-text">
                             <strong>{x.titulo || l.cat.nome}</strong>
                             <small className="exp-catline" style={{ '--c': l.cat.cor }}>{l.cat.nome}{l.subName ? ` › ${l.subName}` : ''}</small>
@@ -1128,7 +1165,7 @@ export default function Planilha() {
           <ul className="rank res-rank">
             {ativa.items.map((x) => (
               <li key={x.key}>
-                <div className="rank-top"><span>{x.icone ? <span className="res-ico">{x.icone}</span> : <span className="dot" style={{ background: x.cor }} />}{x.it}{(x.cartoes || x.cartao) && <span className="res-cc" title={x.cartoes ? `No cartão: ${[...x.cartoes].join(', ')}` : 'Fatura do cartão'}><CreditCard size={12} /></span>}</span><span className="num">{fmtBRL(x.v)} <small className="muted">{ativa.t ? Math.round((x.v / ativa.t) * 100) : 0}%</small></span></div>
+                <div className="rank-top"><span>{x.icone ? <span className="res-ico"><Icone v={x.icone} /></span> : <span className="dot" style={{ background: x.cor }} />}{x.it}{(x.cartoes || x.cartao) && <span className="res-cc" title={x.cartoes ? `No cartão: ${[...x.cartoes].join(', ')}` : 'Fatura do cartão'}><CreditCard size={12} /></span>}</span><span className="num">{fmtBRL(x.v)} <small className="muted">{ativa.t ? Math.round((x.v / ativa.t) * 100) : 0}%</small></span></div>
                 <div className="rank-bar"><span style={{ width: `${(Math.max(0, x.v) / ativa.max) * 100}%`, background: x.cor }} /></div>
                 {x.subs && Object.keys(x.subs).length > 0 && <small className="res-subs">{Object.entries(x.subs).sort((a, b) => b[1] - a[1]).map(([n, v]) => `${n} ${fmtBRL(v)}`).join(' · ')}</small>}
               </li>
@@ -1260,9 +1297,6 @@ export default function Planilha() {
           action={<button className="btn btn-primary" onClick={() => setAddItem({ tipo: 'Rendas' })}><Plus size={16} /> Adicionar primeiro item</button>} />
       ) : mobileBlock ? renderMobileBlock() : !isTable ? (
         <div className="month-view">
-          {quinz && (
-            <Segmented value={String(periods[pIdx].q)} onChange={(q) => setPIdx(curMes * 2 + Number(q) - 1)} options={[{ value: '1', label: '1ª quinzena' }, { value: '2', label: '2ª quinzena' }]} />
-          )}
           {(() => {
             // Resumo do mês: quinzenas lado a lado e, embaixo, a soma do mês numa célula só.
             // Em cima o confirmado; embaixo, em cinza, o previsto.
@@ -1284,87 +1318,49 @@ export default function Planilha() {
             const val = (x, sinal) => <><b>✓ {sinal ? sinalBRL(x.ok) : fmtBRL(x.ok)}</b>{x.falta && <small>? {sinal ? sinalBRL(x.prev) : fmtBRL(x.prev)}</small>}</>;
             return (
               <div className="mres2">
-                {linhas.map((l) => (
-                  <section key={l.key} className={`mres2-sec ${l.saldo ? `is-saldo ${tom(l.m)}` : ''}`} style={{ '--sec': l.color }}>
-                    <h4><span>{l.label}</span><span className="mres2-ico"><l.Icon size={15} /></span></h4>
+                {linhas.map((l) => {
+                  const sec = l.saldo ? null : sectionOf(l.key);
+                  const aberto = sec && !isCollapsed(l.key);
+                  const its = sec ? categorias[l.key] || [] : [];
+                  const feitos = its.filter((it) => isChecked(cur.key, it)).length;
+                  return (
+                  <section key={l.key} className={`mres2-sec ${l.saldo ? `is-saldo ${tom(l.m)}` : 'clicavel'} ${aberto ? 'aberto' : ''}`} style={{ '--sec': l.color }}>
+                    <div className="mres2-click" role={sec ? 'button' : undefined} tabIndex={sec ? 0 : undefined} aria-expanded={sec ? !!aberto : undefined}
+                      onClick={sec ? () => toggleCollapsed(l.key) : undefined} onKeyDown={sec ? (e) => { if (e.key === 'Enter') toggleCollapsed(l.key); } : undefined}>
+                    <h4>
+                      <span>{l.label}{sec && <small className="mres2-count">{feitos}/{its.length} {sec.feito}{feitos === 1 ? '' : 's'}</small>}</span>
+                      <span className="mres2-acts">
+                        {sec && <button className="icon-btn sm" onClick={(e) => { e.stopPropagation(); setSectionSheet(l.key); }} aria-label={`Opções de ${l.label}`}><MoreHorizontal size={16} /></button>}
+                        <span className="mres2-ico"><l.Icon size={15} /></span>
+                        {sec && <ChevronDown size={16} className={`mres2-chev ${aberto ? 'rot' : ''}`} />}
+                      </span>
+                    </h4>
                     {quinz && (
                       <div className="mres2-q">
                         {pis.map(({ p, i }, k) => (
-                          <div key={p.key} className={`${i === pIdx ? 'now' : ''} ${l.saldo ? tom(l.q[k]) : ''}`}>
+                          <div key={p.key} className={`${i === pIdx && (aberto || l.saldo) ? 'now' : ''} ${sec ? 'pick' : ''} ${l.saldo ? tom(l.q[k]) : ''}`}
+                            onClick={sec ? (e) => { e.stopPropagation(); if (aberto && i === pIdx) toggleCollapsed(l.key); else { setPIdx(i); if (!aberto) toggleCollapsed(l.key); } } : undefined}>
                             <span className="mres2-lbl">{p.q}ª quinzena</span>
                             {val(l.q[k], l.saldo)}
                           </div>
                         ))}
                       </div>
                     )}
-                    <div className={`mres2-m ${l.saldo ? tom(l.m) : ''}`}>
+                    <div className={`mres2-m ${l.saldo ? tom(l.m) : ''} ${sec && !quinz ? 'pick' : ''} ${sec && !quinz && aberto ? 'now' : ''}`}
+                      onClick={sec && quinz ? (e) => e.stopPropagation() : undefined}>
                       <span className="mres2-lbl">{quinz ? 'No mês' : cur.long}</span>
                       {val(l.m, l.saldo)}
                     </div>
+                    {l.saldo && reservaPara(pIdx) > 0 && <small className="mres2-reserva">Reservar p/ {(pIdx + 1 < P ? periods[pIdx + 1] : periods[0]).short}: {fmtBRL(reservaPara(pIdx))}</small>}
+                    </div>
+                    {aberto && <div className="mres2-itens">{quinz && <small className="mres2-itens-q">Itens da {periods[pIdx].q}ª quinzena</small>}{listaItensMes(sec)}</div>}
                   </section>
-                ))}
+                  );
+                })}
                 <small className="muted mres-leg">✓ confirmado · ? previsto (some quando tudo estiver confirmado)</small>
               </div>
             );
           })()}
-          {sections.map((s) => {
-            const items = categorias[s.key] || [];
-            if (!items.length && s.custom) return null;
-            const falta = total(cur.key, items, 'pendentes');
-            const doneCount = items.filter((it) => isChecked(cur.key, it)).length;
-            const isCol = isCollapsed(s.key);
-            return (
-              <section key={s.key} className="mcard" style={{ '--sec': s.color }}>
-                <header className="mcard-head">
-                  <button className="mcard-title" onClick={() => toggleCollapsed(s.key)} aria-expanded={!isCol}>
-                    <span className="mcard-ico sec-sym"><s.Icon size={17} strokeWidth={2.4} /></span>
-                    <span className="mcard-name">{s.label}<small>{doneCount}/{items.length} {s.feito}{doneCount === 1 ? '' : 's'}</small></span>
-                  </button>
-                  <span className="mcard-tot num">{totCell([cur.key], items)}</span>
-                  <button className="icon-btn sm" onClick={() => setSectionSheet(s.key)} aria-label={`Opções de ${s.label}`}><MoreHorizontal size={16} /></button>
-                </header>
-                {!isCol && (
-                  <ul className="mlist">
-                    {s.key === 'Rendas' && REMANESCENTE && (
-                      <li className="mrow carry-row"><span className="mcheck on"><Undo2 size={13} /></span><span className="mname"><span>Saldo anterior</span><small>Confirmado dos períodos anteriores</small></span><strong className="num minput-static">{fmtBRL(carry[pIdx])}</strong></li>
-                    )}
-                    {items.map((it) => {
-                      const c = isChecked(cur.key, it);
-                      const n = nota(cur.key, it);
-                      const card = cardOfItem(it);
-                      const invoiceOf = cardByInvoice(it);
-                      const mi = metaInfo(it);
-                      return (
-                        <li key={it} className={`mrow ${c ? 'done' : ''} ${card ? 'on-card' : ''}`} style={{ '--ic': itemColors[s.key]?.[it] || s.color }}>
-                          <button className={`mcheck ${c ? 'on' : ''}`} onClick={() => toggleCheck(cur.key, it)} aria-label={c ? `Desmarcar ${it}` : `Marcar ${it} como ${s.feito}`}>{c && <Check size={14} strokeWidth={3.5} />}</button>
-                          <button className="mname" onClick={() => setCellSheet({ tipo: s.key, item: it, pIdx })}>
-                            <span>{it}</span>
-                            {(n || card || invoiceOf || settings.itens?.[it]?.reserva) && (
-                              <small>
-                                {invoiceOf && <span className="tag"><CreditCard size={11} /> fatura</span>}
-                                {card && <span className="tag"><CreditCard size={11} /> {card.nome}</span>}
-                                {settings.itens?.[it]?.reserva && <span className="tag"><Reserve size={11} /> reserva</span>}
-                                {n && <><StickyNote size={11} /> {n}</>}
-                              </small>
-                            )}
-                            {mi && <span className="meta-line"><span className="meta-bar"><span style={{ width: `${mi.pct}%` }} /></span>{mi.pct}% de {fmtBRL(mi.meta)}</span>}
-                          </button>
-                          {invoiceOf && lockedInvoice(it) ? <button className="minput num cell-locked" onClick={() => abrirFatura(invoiceOf, cur)}>{raw(cur.key, it) || '0,00'}</button> : moneyInput(cur.key, it, 'minput num', `Valor de ${it}`)}
-                        </li>
-                      );
-                    })}
-                    {items.length === 0 && <li className="mrow-empty">Nenhum item em {s.label.toLowerCase()}.</li>}
-                  </ul>
-                )}
-                {items.length > 0 && falta > 0 && <footer className="mcard-foot"><span>{s.falta}</span><strong className="num">{fmtBRL(falta)}</strong></footer>}
-              </section>
-            );
-          })}
-          <div className={`saldo-card ${saldo(pIdx, 'validados') < 0 ? 'neg' : ''}`}>
-            <div><span>Saldo {quinz ? 'da quinzena' : `de ${cur.long}`}</span><strong className="num">✓ {sinalBRL(saldo(pIdx, 'validados'))}</strong></div>
-            {faltaEm([cur.key], todosItens()) && <div><span>Previsto</span><strong className="num muted">? {sinalBRL(saldo(pIdx))}</strong></div>}
-            {reservaPara(pIdx) > 0 && <div><span>Reservar p/ {(pIdx + 1 < P ? periods[pIdx + 1] : periods[0]).short}</span><strong className="num">{fmtBRL(reservaPara(pIdx))}</strong></div>}
-          </div>
           <p className="table-hint">Toque no círculo para marcar como pago · toque no nome para anotação, parcelar e opções</p>
         </div>
       ) : (

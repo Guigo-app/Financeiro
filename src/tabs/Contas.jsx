@@ -181,14 +181,14 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
           <button className={`chip chip-list ${!catFilter ? 'on' : 'off-soft'}`} style={{ '--c': 'var(--brand)' }} onClick={() => pickCat('')}>Todas</button>
           {usedCats.map((c) => (
             <button key={c.id} className={`chip chip-list ${catFilter === c.id ? 'on' : 'off-soft'}`} style={{ '--c': c.cor }} onClick={() => pickCat(c.id)}>
-              <span>{c.icone}</span>{c.nome}
+              <span><Icone v={c.icone} /></span>{c.nome}
             </button>
           ))}
         </div>
       )}
       {activeCat?.subTotals.length > 0 && (
         <div className="chip-scroll sub-chips">
-          <span className="muted small">{activeCat.icone} {activeCat.nome}:</span>
+          <span className="muted small"><Icone v={activeCat.icone} /> {activeCat.nome}:</span>
           <button className={`chip chip-list ${!subFilter ? 'on' : 'off-soft'}`} style={{ '--c': activeCat.cor }} onClick={() => setSubFilter('')}>Todas</button>
           {activeCat.subTotals.map((sb) => <button key={sb.key} className={`chip chip-list ${subFilter === sb.key ? 'on' : 'off-soft'}`} style={{ '--c': activeCat.cor }} onClick={() => setSubFilter(subFilter === sb.key ? '' : sb.key)}>{sb.nome}</button>)}
         </div>
@@ -206,7 +206,7 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
             {catTotals.map((c) => (
               <li key={c.id}>
                 <button className={catFilter === c.id && !subFilter ? 'on' : ''} onClick={() => pickCat(c.id)}>
-                  <span className="rank-top"><span>{c.icone} {c.nome}</span><span className="num">{fmtBRL(c.total)} <small className="muted">{totalGeral ? Math.round((c.total / totalGeral) * 100) : 0}%</small></span></span>
+                  <span className="rank-top"><span><Icone v={c.icone} /> {c.nome}</span><span className="num">{fmtBRL(c.total)} <small className="muted">{totalGeral ? Math.round((c.total / totalGeral) * 100) : 0}%</small></span></span>
                   <span className="rank-bar"><span style={{ width: `${(c.total / catMax) * 100}%`, background: c.cor }} /></span>
                 </button>
                 {c.subTotals.length > 0 && (
@@ -252,7 +252,7 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
                   return (
                     <li key={e.id} className={`exp-row ${e.is_settled ? 'settled' : ''}`}>
                       <button className="exp-main" onClick={() => setExpSheet({ exp: e })}>
-                        <span className="exp-cat" style={{ '--c': c.cor }} title={c.nome}>{c.icone}</span>
+                        <span className="exp-cat" style={{ '--c': c.cor }} title={c.nome}><Icone v={lab(e).icone} /></span>
                         <span className="exp-text">
                           <strong>{e.title}</strong>
                           <small className="exp-catline" style={{ '--c': c.cor }}>{c.nome}{subName ? ` › ${subName}` : ''}</small>
@@ -466,20 +466,21 @@ function ExpenseSheet({ exp, grupo, members, onClose, onDelete, onManageCats }) 
           <div className="cat-grid">
             {cats.map((c) => (
               <button type="button" key={c.id} className={`cat-tile ${cat === c.id ? 'on' : ''}`} style={{ '--c': c.cor }} onClick={() => chooseCat(c.id)}>
-                <span>{c.icone}</span><small>{c.nome}</small>
+                <span><Icone v={c.icone} /></span><small>{c.nome}</small>
               </button>
             ))}
             <button type="button" className="cat-tile cat-new" onClick={() => onManageCats()}><span><Plus size={18} /></span><small>Nova</small></button>
           </div>
+          <button type="button" className="btn-link small edit-cats-link" onClick={() => onManageCats(cat || undefined)}><Pencil size={12} /> Editar categorias, subcategorias e logos</button>
         </Field>
         {catObj && subs.length > 0 && (
           <div className="field sub-field" style={{ '--c': catObj.cor }}>
             <span className="field-label sub-label">
-              <span>Subcategoria de {catObj.icone} {catObj.nome}</span>
+              <span>Subcategoria de <Icone v={catObj.icone} /> {catObj.nome}</span>
               <button type="button" className="btn-link small" onClick={() => onManageCats(catObj.id)}><Pencil size={12} /> Editar</button>
             </span>
             <div className="chip-wrap">
-              {subs.map((x) => <button type="button" key={x.id} className={`chip chip-sub ${sub === x.id ? 'on' : ''}`} onClick={() => { setSub(sub === x.id ? '' : x.id); setError(''); }}>{x.nome}</button>)}
+              {subs.map((x) => <button type="button" key={x.id} className={`chip chip-sub ${sub === x.id ? 'on' : ''}`} onClick={() => { setSub(sub === x.id ? '' : x.id); setError(''); }}>{x.icone && <Icone v={x.icone} />}{x.nome}</button>)}
               <button type="button" className={`chip chip-sub ${sub === '__outro' ? 'on' : ''}`} onClick={() => setSub(sub === '__outro' ? '' : '__outro')}>Outro…</button>
             </div>
             {sub === '__outro' && (
@@ -573,7 +574,7 @@ export function CategoriesSheet({ grupo, focusId, onClose, onSave }) {
           <li key={c.id} className={open === c.id ? 'open' : ''} style={{ '--c': c.cor }}>
             <div className="cat-admin-head">
               <button className="cat-admin-toggle" onClick={() => { setOpen(open === c.id ? null : c.id); setNewSub(''); }}>
-                <span className="exp-cat">{c.icone}</span>
+                <span className="exp-cat"><Icone v={c.icone} /></span>
                 <span className="grow"><strong>{c.nome}</strong><small>{c.subs.length ? c.subs.map((x) => x.nome).join(', ') : 'Sem subcategorias'}</small></span>
                 <ChevronDown size={16} className={open === c.id ? 'rot' : ''} />
               </button>
@@ -584,6 +585,7 @@ export function CategoriesSheet({ grupo, focusId, onClose, onSave }) {
               <div className="cat-admin-body">
                 {c.subs.map((x) => (
                   <div key={x.id} className="sub-row">
+                    <EmojiPicker small value={x.icone || c.icone} onChange={(icone) => setSubs(c, c.subs.map((y) => (y.id === x.id ? { ...y, icone } : y)))} color={c.cor} allowImage />
                     <input className="input input-sm" defaultValue={x.nome} onBlur={(e) => renameSub(c, x.id, e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }} aria-label={`Nome da subcategoria ${x.nome}`} />
                     <button className="icon-btn sm" onClick={() => removeSub(c, x)} aria-label={`Remover ${x.nome}`}><X size={14} /></button>
                   </div>
@@ -592,7 +594,7 @@ export function CategoriesSheet({ grupo, focusId, onClose, onSave }) {
                   <input className="input input-sm" placeholder="Nova subcategoria (ex: Uber, 99 Pop)" value={newSub} onChange={(e) => setNewSub(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') addSub(c); }} />
                   <button className="btn btn-primary btn-sm" onClick={() => addSub(c)} disabled={!newSub.trim() || saving}><Plus size={14} /> Adicionar</button>
                 </div>
-                <small className="muted">Toque no nome para editar. “Outro…” sempre aparece no lançamento para casos isolados.</small>
+                <small className="muted">Toque no ícone para pôr um emoji ou a logo (ex.: Uber, 99 Pop) e no nome para editar. “Outro…” sempre aparece no lançamento para casos isolados.</small>
               </div>
             )}
           </li>
@@ -601,7 +603,7 @@ export function CategoriesSheet({ grupo, focusId, onClose, onSave }) {
       {editCat ? (
         <div className="card-form">
           <div className="ident-row">
-            <EmojiPicker value={editCat.icone} onChange={(icone) => setEditCat({ ...editCat, icone })} color={editCat.cor} />
+            <EmojiPicker value={editCat.icone} onChange={(icone) => setEditCat({ ...editCat, icone })} color={editCat.cor} allowImage />
             <Field label={editCat.id ? 'Nome da categoria' : 'Nova categoria'} className="grow"><input className="input" placeholder="Ex: Feira, Faxina" value={editCat.nome} onChange={(e) => setEditCat({ ...editCat, nome: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') saveCatForm(); }} /></Field>
           </div>
           <ColorSwatches value={editCat.cor} onChange={(cor) => setEditCat({ ...editCat, cor })} />

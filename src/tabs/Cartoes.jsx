@@ -4,7 +4,8 @@ import { CreditCard, Plus, Pencil, Trash2, Tags, Upload, Check, FileText, Loader
 import { fmtBRL, fmtNum, parseUserMoney, todayISO, fmtDataCurta, uid } from '../lib/utils';
 import { catsOf, catOf, parseCat, encodeCat, labelOf, withCatPatch } from '../lib/expenseCats';
 import { situacaoLimite, pagamentosDaFatura, importarItens, sameFatura, dataNaFatura, faturaAtual, faturaDaCompra, itensDaFatura, faturaLabel, stepFatura, cmpFatura, limiteUsado, catsPessoais, parcelasDa, FREQ_LBL } from '../lib/cards';
-import { Sheet, Field, Stepper, ColorSwatches, Empty } from '../components/ui';
+import { Sheet, Field, Stepper, ColorSwatches, Empty, Icone } from '../components/ui';
+import { isImagemIcone } from '../lib/emojis';
 import { CategoriesSheet } from './Contas';
 import { linhasDoPdf, lerFaturaTexto, lerFaturaCsv, categoriaAuto, chaveDesc } from '../lib/importFatura';
 
@@ -80,7 +81,7 @@ export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClos
                 {catTotals.map((c) => (
                   <li key={c.key}>
                     <button className={catFilter === c.key ? 'on' : ''} onClick={() => setCatFilter(catFilter === c.key ? '' : c.key)}>
-                      <span className="rank-top"><span>{c.icone} {c.nome}</span><span className="num">{fmtBRL(c.total)} <small className="muted">{totalCompras ? Math.round((c.total / totalCompras) * 100) : 0}%</small></span></span>
+                      <span className="rank-top"><span><Icone v={c.icone} /> {c.nome}</span><span className="num">{fmtBRL(c.total)} <small className="muted">{totalCompras ? Math.round((c.total / totalCompras) * 100) : 0}%</small></span></span>
                       <span className="rank-bar"><span style={{ width: `${(c.total / catMax) * 100}%`, background: c.cor }} /></span>
                     </button>
                   </li>
@@ -103,7 +104,7 @@ export function CardSheet({ card, settings, cards, inicio, valorPlanilha, onClos
                 return (
                   <li key={`${x.compra.id}-${x.k}`} className="exp-row">
                     <button className="exp-main" onClick={() => setCompraSheet({ compra: x.compra })}>
-                      <span className="exp-cat" style={{ '--c': c.cor }} title={c.nome}>{c.icone}</span>
+                      <span className="exp-cat" style={{ '--c': c.cor }} title={c.nome}><Icone v={lab(x).icone} /></span>
                       <span className="exp-text">
                         <strong>{x.compra.titulo || c.nome}</strong>
                         {x.compra.descOriginal && x.compra.titulo !== x.compra.descOriginal && <small className="muted">{x.compra.descOriginal}</small>}
@@ -259,20 +260,21 @@ export function CompraSheet({ compra, fatura, card, cards, settings, onClose, on
           <div className="cat-grid">
             {cats.map((c) => (
               <button type="button" key={c.id} className={`cat-tile ${cat === c.id ? 'on' : ''}`} style={{ '--c': c.cor }} onClick={() => chooseCat(c.id)}>
-                <span>{c.icone}</span><small>{c.nome}</small>
+                <span><Icone v={c.icone} /></span><small>{c.nome}</small>
               </button>
             ))}
             <button type="button" className="cat-tile cat-new" onClick={() => onManageCats()}><span><Plus size={18} /></span><small>Nova</small></button>
           </div>
+          <button type="button" className="btn-link small edit-cats-link" onClick={() => onManageCats(cat || undefined)}><Pencil size={12} /> Editar categorias, subcategorias e logos</button>
         </Field>
         {catObj && subs.length > 0 && (
           <div className="field sub-field" style={{ '--c': catObj.cor }}>
             <span className="field-label sub-label">
-              <span>Subcategoria de {catObj.icone} {catObj.nome}</span>
+              <span>Subcategoria de <Icone v={catObj.icone} /> {catObj.nome}</span>
               <button type="button" className="btn-link small" onClick={() => onManageCats(catObj.id)}><Pencil size={12} /> Editar</button>
             </span>
             <div className="chip-wrap">
-              {subs.map((x) => <button type="button" key={x.id} className={`chip chip-sub ${sub === x.id ? 'on' : ''}`} onClick={() => { setSub(sub === x.id ? '' : x.id); setError(''); }}>{x.nome}</button>)}
+              {subs.map((x) => <button type="button" key={x.id} className={`chip chip-sub ${sub === x.id ? 'on' : ''}`} onClick={() => { setSub(sub === x.id ? '' : x.id); setError(''); }}>{x.icone && <Icone v={x.icone} />}{x.nome}</button>)}
               <button type="button" className={`chip chip-sub ${sub === '__outro' ? 'on' : ''}`} onClick={() => setSub(sub === '__outro' ? '' : '__outro')}>Outro…</button>
             </div>
             {sub === '__outro' && (
@@ -347,7 +349,7 @@ export function ImportSheet({ cards, cardId, settings, onClose, onImport }) {
   const card = cards.find((c) => c.id === cartao) || cards[0];
 
   const opcoes = [];
-  cats.forEach((c) => { opcoes.push({ v: c.id, l: `${c.icone} ${c.nome}` }); (c.subs || []).forEach((s) => opcoes.push({ v: `${c.id}::${s.id}`, l: `\u00a0\u00a0\u00a0${c.nome} › ${s.nome}` })); });
+  cats.forEach((c) => { opcoes.push({ v: c.id, l: `${isImagemIcone(c.icone) ? '' : `${c.icone} `}${c.nome}` }); (c.subs || []).forEach((s) => opcoes.push({ v: `${c.id}::${s.id}`, l: `\u00a0\u00a0\u00a0${c.nome} › ${s.nome}` })); });
   const valida = (v) => (opcoes.some((o) => o.v === v) ? v : opcoes.some((o) => o.v === v.split('::')[0]) ? v.split('::')[0] : 'outros');
   const prepara = (list) => list.map((x) => ({ ...x, incluir: true, nome: nomesAprendidos[chaveDesc(x.desc)] || '', categoria: valida(categoriaAuto(x.desc, regras)) }));
 

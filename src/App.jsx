@@ -14,7 +14,7 @@ import Eventos from './tabs/Eventos';
 const Graficos = lazy(() => import('./tabs/Graficos'));
 
 const TABS = [
-  { id: 'planilha', label: 'Planilha', icon: Table2, title: 'Planilha', sub: 'Rendas, despesas e investimentos' },
+  { id: 'planilha', label: 'Lançamentos', icon: Table2, title: 'Lançamentos', sub: 'Rendas, despesas e investimentos' },
   { id: 'contas', label: 'Contas', icon: Users, title: 'Contas divididas', sub: 'Grupos e quem deve a quem' },
   { id: 'eventos', label: 'Eventos', icon: CalendarDays, title: 'Eventos', sub: 'Calendário, agenda e listas' },
   { id: 'graficos', label: 'Gráficos', icon: ChartColumn, title: 'Gráficos', sub: 'Como foi o seu ano' },
@@ -26,6 +26,23 @@ function changedColumns(payload, saved) {
   const patch = {};
   Object.keys(row).forEach((k) => { if (JSON.stringify(row[k]) !== saved[k]) patch[k] = row[k]; });
   return patch;
+}
+
+// Junta os eventos do aparelho com os do servidor (agendas coletivas: outra pessoa pode ter
+// criado, editado ou apagado eventos desta agenda desde o último salvamento). Merge de 3 vias por id.
+function mergeEventos(base, local, server) {
+  const B = new Map((base || []).map((e) => [e.id, JSON.stringify(e)]));
+  const L = new Map((local || []).map((e) => [e.id, e]));
+  const S = new Map((server || []).map((e) => [e.id, e]));
+  const out = [];
+  new Set([...L.keys(), ...S.keys()]).forEach((id) => {
+    const b = B.get(id); const l = L.get(id); const sv = S.get(id);
+    const lj = l && JSON.stringify(l); const sj = sv && JSON.stringify(sv);
+    if (l && sv) out.push(lj === b ? sv : l); // mudou só lá → fica a de lá; mudou aqui → fica a daqui
+    else if (l) { if (!(b && lj === b)) out.push(l); } // apagado lá e não mexido aqui → sai
+    else if (sv) { if (!b || sj !== b) out.push(sv); } // criado (ou editado) lá → entra
+  });
+  return out;
 }
 
 // ---------- OneSignal (uma única inicialização) ----------
@@ -205,6 +222,15 @@ function Shell({ session, setSession, onLogout }) {
     const patch = changedColumns(payload, lastSaved.current);
     if (!Object.keys(patch).length) { setSaveState('saved'); return; }
     setSaveState('saving');
+    if (patch.eventos) {
+      const { data: srv } = await supabase.from('user_data').select('eventos').eq('username', loggedUser).maybeSingle();
+      if (srv && Array.isArray(srv.eventos)) {
+        const base = JSON.parse(lastSaved.current.eventos || '[]');
+        const merged = mergeEventos(base, patch.eventos, srv.eventos);
+        if (JSON.stringify(merged) !== JSON.stringify(patch.eventos)) setData((d) => ({ ...d, eventos: merged }));
+        patch.eventos = merged;
+      }
+    }
     const { error } = await supabase.from('user_data').update(patch).eq('username', loggedUser);
     if (error) { setSaveState('error'); return; }
     Object.keys(patch).forEach((k) => { lastSaved.current[k] = JSON.stringify(patch[k]); });
@@ -241,31 +267,46 @@ function Shell({ session, setSession, onLogout }) {
 
   // ---------- Eventos visíveis (meus + compartilhados comigo) ----------
   const allLists = useMemo(() => {
-    const mine = data.categorias_eventos.map((l) => ({ ...l, owner: loggedUser, originalName: l.nome, mine: true }));
+    const mine = data.categorias_eventos.map((l) => ({ ...l, owner: loggedUser, originalName: l.nome, mine: true, coletiva: l.tipo === 'coletiva' && !!l.sharedWith?.length, canEdit: true }));
     const shared = [];
     allUsersData.filter((u) => !sameUser(u.username, loggedUser)).forEach((row) => {
       (row.categorias_eventos || []).forEach((l) => {
-        if (l.sharedWith?.some((u) => sameUser(u, loggedUser))) shared.push({ ...l, originalName: l.nome, owner: row.username, mine: false });
+        // compartilhada: só o dono edita · coletiva: todos os participantes são donos
+        if (l.sharedWith?.some((u) => sameUser(u, loggedUser))) shared.push({ ...l, originalName: l.nome, owner: row.username, mine: false, coletiva: l.tipo === 'coletiva', canEdit: l.tipo === 'coletiva' });
       });
     });
     return [...mine, ...shared];
   }, [data.categorias_eventos, allUsersData, loggedUser]);
 
   const allEvents = useMemo(() => {
-    const evs = data.eventos.map((e) => ({ ...e, owner: loggedUser, mine: true }));
+    const evs = data.eventos.map((e) => ({ ...e, owner: loggedUser, mine: true, canEdit: true }));
     allUsersData.filter((u) => !sameUser(u.username, loggedUser)).forEach((row) => {
       const lists = row.categorias_eventos || [];
       (row.eventos || []).forEach((ev) => {
         const explicit = ev.sharedWith?.some((u) => sameUser(u, loggedUser));
-        const viaList = lists.find((l) => l.nome === ev.categoria)?.sharedWith?.some((u) => sameUser(u, loggedUser));
+        const lista = lists.find((l) => l.nome === ev.categoria);
+        const viaList = lista?.sharedWith?.some((u) => sameUser(u, loggedUser));
         if (explicit || viaList) {
           const ownerName = appUsers.find((au) => sameUser(au.username, row.username))?.name || row.username;
-          evs.push({ ...ev, owner: row.username, ownerName, mine: false });
+          // incluído no evento ou numa agenda coletiva: o evento é da agenda dele também (pode editar)
+          evs.push({ ...ev, owner: row.username, ownerName, mine: false, canEdit: explicit || (viaList && lista?.tipo === 'coletiva') });
         }
       });
     });
     return evs;
   }, [data.eventos, allUsersData, loggedUser, appUsers]);
+
+  // Grava eventos na agenda de quem é dono do evento (o próprio usuário ou outra pessoa)
+  const updateEventosDe = useCallback(async (owner, fn) => {
+    if (!owner || sameUser(owner, loggedUser)) { update('eventos', fn); return true; }
+    const { data: row, error } = await supabase.from('user_data').select('eventos').eq('username', owner).maybeSingle();
+    if (error || !row) return false;
+    const next = fn(row.eventos || []);
+    const { error: e2 } = await supabase.from('user_data').update({ eventos: next }).eq('username', owner);
+    if (e2) return false;
+    setAllUsersData((prev) => prev.map((r) => (sameUser(r.username, owner) ? { ...r, eventos: next } : r)));
+    return true;
+  }, [loggedUser, update]);
 
   const todayCount = useMemo(() => {
     const t = dateFromISO(todayISO());
@@ -285,7 +326,7 @@ function Shell({ session, setSession, onLogout }) {
   const ctx = {
     loggedUser, loggedName: session.name, me, data, update, updateMany, ano, setAno,
     appUsers, allUsersData, eventRsvps, setEventRsvps, grupos, setGrupos, grupoMembros, setGrupoMembros,
-    sharedExpenses, setSharedExpenses, loadGroups, refreshAll, allLists, allEvents, userName, fullName, isDesktop, avatars,
+    sharedExpenses, setSharedExpenses, loadGroups, refreshAll, allLists, allEvents, updateEventosDe, userName, fullName, isDesktop, avatars,
   };
 
   const current = TABS.find((t) => t.id === tab) || TABS[0];

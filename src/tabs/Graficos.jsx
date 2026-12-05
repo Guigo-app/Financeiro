@@ -6,7 +6,7 @@ import { MESES, MESES_LONGOS, fmtBRL, fmtBRLCompact } from '../lib/utils';
 import { monthValue, isOnCard } from '../lib/periods';
 import { itensDaFatura, catsPessoais } from '../lib/cards';
 import { labelOf } from '../lib/expenseCats';
-import { Segmented, Stepper, Empty } from '../components/ui';
+import { Segmented, Stepper, Empty, Icone } from '../components/ui';
 
 // Cores da identidade do app: verde = rendas, vermelho = despesas, azul = investimentos
 const MARKS = {
@@ -169,7 +169,7 @@ export default function Graficos() {
                   <ul className="rank">
                     {q.rk.map((r) => (
                       <li key={r.it}>
-                        <div className="rank-top"><span>{r.icone && <span className="rank-ico">{r.icone}</span>}{r.it}{r.cartao && <small className="muted rank-cc"> · cartão</small>}</span><span className="num">{fmtBRL(r.v)} <small className="muted">{Math.round((r.v / q.tot) * 100)}%</small></span></div>
+                        <div className="rank-top"><span>{r.icone && <span className="rank-ico"><Icone v={r.icone} /></span>}{r.it}{r.cartao && <small className="muted rank-cc"> · cartão</small>}</span><span className="num">{fmtBRL(r.v)} <small className="muted">{Math.round((r.v / q.tot) * 100)}%</small></span></div>
                         <div className="rank-bar"><span style={{ width: `${(r.v / q.max) * 100}%`, background: r.other ? C.axis : r.cor || q.cor }} /></div>
                         {r.subs.length > 0 && (
                           <ul className="rank-subs">

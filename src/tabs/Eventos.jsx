@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Search, Images, Paperclip, FileText, Download, Plus, MapPin, Clock, Repeat, Link as LinkIcon, Pencil, Trash2, Copy, Crown, ImagePlus, X, ChevronLeft, ChevronRight, ArrowLeft, Users, Lock, ExternalLink, CalendarDays, LoaderCircle, FolderPlus } from 'lucide-react';
+import { Search, Images, Paperclip, FileText, Download, Plus, MapPin, Clock, Repeat, Link as LinkIcon, Pencil, Trash2, Copy, Crown, ImagePlus, X, ChevronLeft, ChevronRight, ArrowLeft, Users, Lock, ExternalLink, CalendarDays, LoaderCircle, FolderPlus, Eye } from 'lucide-react';
 import { useApp } from '../lib/store';
 import { attachInfo, fmtSize, openAttachment, downloadAttachment, blobUrlFor, readAsDataURL } from '../lib/attachments';
 import {
@@ -27,7 +27,7 @@ const MESES_CURTOS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 's
 const pad2 = (n) => String(n).padStart(2, '0');
 
 export default function Eventos() {
-  const { allEvents, allLists, data, isDesktop } = useApp();
+  const { allEvents, allLists, data, isDesktop, loggedUser } = useApp();
   const now = new Date();
   // Calendário (Mês | Agenda) e Listas
   const [mode, setModeState] = useState(() => { const s = localStorage.getItem('fin_ev_mode'); return s === 'agenda' || s === 'listas' ? s : 'mes'; });
@@ -83,10 +83,11 @@ export default function Eventos() {
 
   const defaultList = () => {
     if (openList && openList !== 'all') {
-      const l = allLists.find((x) => listKey(x.owner, x.originalName) === openList && x.mine);
-      if (l) return l.nome;
+      const l = allLists.find((x) => listKey(x.owner, x.originalName) === openList && x.canEdit);
+      if (l) return l;
     }
-    return data.categorias_eventos[0]?.nome || 'Geral';
+    const l0 = data.categorias_eventos[0];
+    return { owner: loggedUser, originalName: l0?.nome || 'Geral', nome: l0?.nome || 'Geral', color: l0?.color };
   };
   const nextHour = () => `${pad2(Math.min(23, new Date().getHours() + 1))}:00`;
   // novo evento: abre direto o formulário completo
@@ -94,15 +95,16 @@ export default function Eventos() {
     setFormBack(null);
     const d = date || (mode === 'agenda' || mode === 'listas' ? todayISO() : selDay);
     const t = time ?? (timeMode ? nextHour() : '');
-    const cat = defaultList();
-    const color = data.categorias_eventos.find((c) => c.nome === cat)?.color || '#3B82F6';
-    setForm({ ...emptyEvent(cat, d), color, startTime: t, endTime: t ? `${pad2(Math.min(23, Number(t.slice(0, 2)) + 1))}:${t.slice(3, 5)}` : '' });
+    const dl = defaultList();
+    const color = dl.color || '#3B82F6';
+    setForm({ ...emptyEvent(dl.originalName, d), owner: dl.owner, color, startTime: t, endTime: t ? `${pad2(Math.min(23, Number(t.slice(0, 2)) + 1))}:${t.slice(3, 5)}` : '' });
   };
   const openEv = (ev, occStart) => setViewing({ ev, occStart });
 
   const listOfEv = (ev) => allLists.find((l) => listKey(l.owner, l.originalName) === evListKey(ev));
-  const myLists = allLists.filter((l) => l.mine);
-  const sharedLists = allLists.filter((l) => !l.mine);
+  const myLists = allLists.filter((l) => l.mine && !l.coletiva);
+  const coletivas = allLists.filter((l) => l.coletiva);
+  const sharedLists = allLists.filter((l) => !l.mine && !l.coletiva);
 
   const stepLabel = () => {
     if (openList || mode === 'mes' || mode === 'agenda') return isDesktop ? `${MESES_LONGOS[m]} ${y}` : `${MESES_LONGOS[m].slice(0, 3)}/${String(y).slice(2)}`;
@@ -278,7 +280,7 @@ export default function Eventos() {
       ) : mode === 'mes' ? renderMonth() : mode === 'agenda' ? (
         <div {...swipe}>{renderAgenda(monthStart, monthEnd, `Nenhum evento em ${MESES_LONGOS[m].toLowerCase()}.`)}</div>
       ) : (
-        <ListsGrid myLists={myLists} sharedLists={sharedLists} allEvents={allEvents} onOpen={setOpenList} onNew={() => setListSheet({})} />
+        <ListsGrid myLists={myLists} coletivas={coletivas} sharedLists={sharedLists} allEvents={allEvents} onOpen={setOpenList} onNew={() => setListSheet({})} />
       )}
 
       <button className="fab show-sm" onClick={() => quickAdd()} aria-label="Novo evento"><Plus size={26} /></button>
@@ -441,7 +443,7 @@ function EventRow({ ev, occStart, occEnd, day, list, onClick, showDate }) {
   );
 }
 
-function ListsGrid({ myLists, sharedLists, allEvents, onOpen, onNew }) {
+function ListsGrid({ myLists, coletivas, sharedLists, allEvents, onOpen, onNew }) {
   const t = todayISO();
   const count = (k) => {
     const evs = k === 'all' ? allEvents : allEvents.filter((ev) => evListKey(ev) === k);
@@ -456,8 +458,9 @@ function ListsGrid({ myLists, sharedLists, allEvents, onOpen, onNew }) {
         <span className="list-emoji"><Icone v={l?.icon || '🌟'} /></span>
         <strong>{l?.nome || 'Todos os eventos'}</strong>
         <small>{n ? `${n} nos próximos 30 dias` : 'Nada nos próximos 30 dias'}</small>
-        {l && (l.mine ? (l.sharedWith?.length ? <span className="list-tag"><Users size={12} /> {l.sharedWith.length}</span> : <span className="list-tag"><Lock size={12} /></span>)
-          : <span className="list-tag"><Crown size={12} /> {l.owner}</span>)}
+        {l && (l.coletiva ? <span className="list-tag"><Users size={12} /> {(l.sharedWith?.length || 0) + 1}</span>
+          : l.mine ? (l.sharedWith?.length ? <span className="list-tag"><Eye size={12} /> {l.sharedWith.length}</span> : <span className="list-tag"><Lock size={12} /></span>)
+            : <span className="list-tag"><Crown size={12} /> {l.owner}</span>)}
       </button>
     );
   };
@@ -468,9 +471,15 @@ function ListsGrid({ myLists, sharedLists, allEvents, onOpen, onNew }) {
         {myLists.map((l) => card(listKey(l.owner, l.originalName), l))}
         <button className="list-card list-new" onClick={onNew}><Plus size={22} /><strong>Nova lista</strong><small>Ex: Viagens, Aniversários</small></button>
       </div>
+      {coletivas.length > 0 && (
+        <>
+          <h3 className="section-h">Agendas coletivas <small className="muted">· todos os participantes são donos</small></h3>
+          <div className="list-grid">{coletivas.map((l) => card(listKey(l.owner, l.originalName), l))}</div>
+        </>
+      )}
       {sharedLists.length > 0 && (
         <>
-          <h3 className="section-h">Compartilhadas com você</h3>
+          <h3 className="section-h">Compartilhadas com você <small className="muted">· só quem criou edita</small></h3>
           <div className="list-grid">{sharedLists.map((l) => card(listKey(l.owner, l.originalName), l))}</div>
         </>
       )}
@@ -479,13 +488,20 @@ function ListsGrid({ myLists, sharedLists, allEvents, onOpen, onNew }) {
 }
 
 function EventForm({ initial, onClose }) {
-  const { data, update, appUsers, loggedUser } = useApp();
+  const { appUsers, loggedUser, allLists, updateEventosDe } = useApp();
   const toast = useToast();
   const [ev, setEv] = useState(() => ({ ...emptyEvent(), ...initial }));
+  const origOwner = initial.owner || loggedUser;
+  const deOutro = !!initial.id && !sameUser(origOwner, loggedUser); // editando evento da agenda de outra pessoa
+  // agendas onde dá para pôr o evento: as minhas e as coletivas (no evento de outra pessoa, só as dela)
+  const destinos = allLists.filter((l) => (deOutro ? sameUser(l.owner, origOwner) && l.canEdit : l.canEdit));
+  if (deOutro && !destinos.some((l) => l.originalName === ev.categoria)) destinos.unshift({ owner: origOwner, originalName: initial.categoria, nome: initial.categoria, icon: '📁' });
+  const [dest, setDest] = useState(() => `${origOwner}::${initial.categoria || destinos[0]?.originalName || 'Geral'}`);
+  const [destOwner, destNome] = dest.split('::');
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState(false);
   const set = (patch) => { setEv((e) => ({ ...e, ...patch })); setError(''); };
-  const list = data.categorias_eventos.find((c) => c.nome === ev.categoria);
+  const list = allLists.find((l) => sameUser(l.owner, destOwner) && l.originalName === destNome);
   const inSharedList = !!list?.sharedWith?.length;
   const others = appUsers.filter((u) => !sameUser(u.username, loggedUser));
 
@@ -507,16 +523,24 @@ function EventForm({ initial, onClose }) {
     setUploading(false);
   };
 
-  const save = () => {
+  const save = async () => {
     if (!ev.nome.trim()) return setError('Dê um nome ao evento.');
     if (!ev.startDate) return setError('Escolha a data de início.');
     if (ev.endDate && ev.endDate < ev.startDate) return setError('A data de fim é antes do início.');
     if (ev.repeatType === 'dias' && !ev.repeatDays.length) return setError('Escolha ao menos um dia da semana para repetir.');
-    const out = { ...ev, nome: ev.nome.trim(), id: ev.id || uid(), owner: loggedUser };
-    delete out.mine; delete out.ownerName;
+    const out = { ...ev, nome: ev.nome.trim(), id: ev.id || uid(), owner: destOwner, categoria: destNome };
+    delete out.mine; delete out.ownerName; delete out.canEdit;
     if (inSharedList) { out.isShared = false; out.sharedWith = []; }
     if (!out.isShared) out.sharedWith = [];
-    update('eventos', (prev) => (ev.id ? prev.map((x) => (x.id === ev.id ? out : x)) : [...prev, out]));
+    let ok = true;
+    if (ev.id && !sameUser(origOwner, destOwner)) {
+      // mudou de agenda (ex.: da minha para uma coletiva de outra pessoa): sai de uma e entra na outra
+      ok = (await updateEventosDe(destOwner, (prev) => [...prev.filter((x) => x.id !== out.id), out])) !== false;
+      if (ok) ok = (await updateEventosDe(origOwner, (prev) => prev.filter((x) => x.id !== out.id))) !== false;
+    } else {
+      ok = (await updateEventosDe(destOwner, (prev) => (prev.some((x) => x.id === out.id) ? prev.map((x) => (x.id === out.id ? out : x)) : [...prev, out]))) !== false;
+    }
+    if (!ok) return setError('Não consegui salvar na agenda agora. Verifique a conexão e tente de novo.');
     toast(ev.id ? 'Evento atualizado.' : 'Evento criado! 🎉');
     onClose(true);
   };
@@ -532,8 +556,8 @@ function EventForm({ initial, onClose }) {
         <Field label="Cor"><ColorSwatches value={ev.color} onChange={(color) => set({ color })} /></Field>
         <div className="grid-2">
           <Field label="Lista">
-            <select className="input" value={ev.categoria} onChange={(e) => set({ categoria: e.target.value })}>
-              {data.categorias_eventos.map((c) => <option key={c.id} value={c.nome}>{icoTxt(c.icon)} {c.nome}{c.sharedWith?.length ? ' · compartilhada' : ''}</option>)}
+            <select className="input" value={dest} onChange={(e) => { setDest(e.target.value); setError(''); }}>
+              {destinos.map((c) => <option key={`${c.owner}::${c.originalName}`} value={`${c.owner}::${c.originalName}`}>{icoTxt(c.icon)} {c.nome}{c.coletiva ? ' · coletiva' : c.sharedWith?.length ? ' · compartilhada' : ''}{!c.mine && c.owner ? ` (de ${c.owner})` : ''}</option>)}
             </select>
           </Field>
           <Field label="Local (opcional)"><input className="input" placeholder="Endereço ou nome do lugar" value={ev.lugar} onChange={(e) => set({ lugar: e.target.value })} /></Field>
@@ -569,13 +593,14 @@ function EventForm({ initial, onClose }) {
           </div>
         )}
         {inSharedList ? (
-          <p className="info-line"><Users size={15} /> A lista "{list.nome}" já é compartilhada — quem tem acesso a ela verá este evento.</p>
+          <p className="info-line"><Users size={15} /> {list.coletiva ? `"${list.nome}" é uma agenda coletiva: todos os participantes veem e podem editar este evento.` : `A lista "${list.nome}" já é compartilhada — quem tem acesso a ela verá este evento.`}</p>
         ) : (
           <Field label="Quem pode ver">
             <div className="chip-wrap">
               <button type="button" className={`chip ${!ev.isShared ? 'on' : ''}`} onClick={() => set({ isShared: false })}><Lock size={14} /> Só eu</button>
-              <button type="button" className={`chip ${ev.isShared ? 'on' : ''}`} onClick={() => set({ isShared: true })}><Users size={14} /> Convidar pessoas</button>
+              <button type="button" className={`chip ${ev.isShared ? 'on' : ''}`} onClick={() => set({ isShared: true })}><Users size={14} /> Incluir pessoas</button>
             </div>
+            {ev.isShared && <span className="field-hint">Quem for incluído passa a ter o evento na própria agenda e também pode editá-lo.</span>}
             {ev.isShared && <div className="mt-8"><UserChips users={others} selected={ev.sharedWith} onToggle={(u) => set({ sharedWith: ev.sharedWith.includes(u) ? ev.sharedWith.filter((x) => x !== u) : [...ev.sharedWith, u] })} /></div>}
           </Field>
         )}
@@ -602,7 +627,7 @@ function EventForm({ initial, onClose }) {
 }
 
 function EventView({ ev, occStart, list, onClose, onEdit, onDuplicate }) {
-  const { update, loggedUser, eventRsvps, appUsers, fullName } = useApp();
+  const { loggedUser, eventRsvps, appUsers, fullName, updateEventosDe } = useApp();
   const toast = useToast();
   const confirm = useConfirm();
   const [lightbox, setLightbox] = useState(null);
@@ -617,9 +642,10 @@ function EventView({ ev, occStart, list, onClose, onEdit, onDuplicate }) {
     const ok = await confirm({ title: `Excluir "${ev.nome}"?`, message: rep ? 'Todas as repetições deste evento serão excluídas.' : 'Essa ação não pode ser desfeita.', danger: true, confirmLabel: 'Excluir' });
     if (!ok) return;
     let removed;
-    update('eventos', (prev) => { removed = prev.find((x) => x.id === ev.id); return prev.filter((x) => x.id !== ev.id); });
+    const ok2 = await updateEventosDe(ev.owner, (prev) => { removed = prev.find((x) => x.id === ev.id); return prev.filter((x) => x.id !== ev.id); });
     onClose();
-    toast('Evento excluído.', { action: { label: 'Desfazer', onClick: () => removed && update('eventos', (prev) => [...prev, removed]) } });
+    if (ok2 === false) { toast('Não consegui excluir agora. Tente de novo.', { type: 'error' }); return; }
+    toast('Evento excluído.', { action: { label: 'Desfazer', onClick: () => removed && updateEventosDe(ev.owner, (prev) => [...prev, removed]) } });
   };
   const fmtWhen = () => {
     const d = occStart || ev.startDate;
@@ -636,7 +662,7 @@ function EventView({ ev, occStart, list, onClose, onEdit, onDuplicate }) {
   return (
     <Sheet open onClose={onClose} title={ev.nome} subtitle={list ? `${icoTxt(list.icon)} ${list.nome}` : 'Evento'} size="md"
       icon={<span className="sheet-emoji" style={{ '--c': ev.color }}><Icone v={ev.icon} /></span>}
-      footer={mine ? <>
+      footer={mine || ev.canEdit ? <>
         <button className="btn btn-danger-soft mr-auto" onClick={del}><Trash2 size={16} /> Excluir</button>
         <button className="btn btn-ghost" onClick={onDuplicate}><Copy size={16} /> Duplicar</button>
         <button className="btn btn-primary" onClick={onEdit}><Pencil size={16} /> Editar</button>
@@ -682,6 +708,7 @@ function ListSheet({ list, onClose, onDeleted }) {
   const [icon, setIcon] = useState(list?.icon || '📁');
   const [color, setColor] = useState(list?.color || '#3B82F6');
   const [shared, setShared] = useState(list?.sharedWith || []);
+  const [tipo, setTipo] = useState(list?.tipo || 'compartilhada');
   const [error, setError] = useState('');
   const others = appUsers.filter((u) => !sameUser(u.username, loggedUser));
 
@@ -690,9 +717,9 @@ function ListSheet({ list, onClose, onDeleted }) {
     if (!n) return setError('Dê um nome à lista.');
     if (data.categorias_eventos.some((c) => c.nome.toLowerCase() === n.toLowerCase() && c.id !== list?.id)) return setError('Já existe uma lista com esse nome.');
     updateMany((prev) => {
-      if (!list) return { categorias_eventos: [...prev.categorias_eventos, { id: uid(), nome: n, sharedWith: shared, icon, color }] };
+      if (!list) return { categorias_eventos: [...prev.categorias_eventos, { id: uid(), nome: n, sharedWith: shared, tipo, icon, color }] };
       return {
-        categorias_eventos: prev.categorias_eventos.map((c) => (c.id === list.id ? { ...c, nome: n, sharedWith: shared, icon, color } : c)),
+        categorias_eventos: prev.categorias_eventos.map((c) => (c.id === list.id ? { ...c, nome: n, sharedWith: shared, tipo, icon, color } : c)),
         eventos: list.nome !== n ? prev.eventos.map((ev) => (ev.categoria === list.nome ? { ...ev, categoria: n } : ev)) : prev.eventos,
       };
     });
@@ -726,9 +753,14 @@ function ListSheet({ list, onClose, onDeleted }) {
           <Field label="Nome" className="grow" error={error}><input className="input" placeholder="Ex: Viagens, Aniversários" value={nome} onChange={(e) => { setNome(e.target.value); setError(''); }} /></Field>
         </div>
         <Field label="Cor"><ColorSwatches value={color} onChange={setColor} /></Field>
-        <Field label="Compartilhar com" hint="Essas pessoas verão todos os eventos desta lista.">
+        <Field label="Pessoas">
           <UserChips users={others} selected={shared} onToggle={(u) => setShared((s) => (s.includes(u) ? s.filter((x) => x !== u) : [...s, u]))} />
         </Field>
+        {shared.length > 0 && (
+          <Field label="Tipo de agenda" hint={tipo === 'coletiva' ? 'Coletiva: todos são donos — qualquer participante cria, edita e exclui eventos.' : 'Compartilhada: as pessoas veem os eventos, mas só você cria e edita.'}>
+            <Segmented full value={tipo} onChange={setTipo} options={[{ value: 'compartilhada', label: 'Compartilhada' }, { value: 'coletiva', label: 'Coletiva' }]} />
+          </Field>
+        )}
       </div>
     </Sheet>
   );

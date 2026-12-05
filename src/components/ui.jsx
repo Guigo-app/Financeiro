@@ -165,7 +165,7 @@ export function Icone({ v, className = '' }) {
 }
 
 // Escolha de ícone: atalhos + botão "+" com todos os emojis (e foto, se allowImage)
-export function EmojiPicker({ value, onChange, color, allowImage }) {
+export function EmojiPicker({ value, onChange, color, allowImage, small }) {
   const [open, setOpen] = useState(false);
   const [full, setFull] = useState(false);
   const [aba, setAba] = useState(EMOJI_GRUPOS[0].id);
@@ -198,7 +198,7 @@ export function EmojiPicker({ value, onChange, color, allowImage }) {
   if (value && !isImagemIcone(value) && !atalhos.includes(value)) atalhos.unshift(value);
   const grupo = EMOJI_GRUPOS.find((g) => g.id === aba);
   return (
-    <div className="emoji-picker" ref={ref}>
+    <div className={`emoji-picker ${small ? 'emoji-picker-sm' : ''}`} ref={ref}>
       <button type="button" className={`emoji-current ${isImagemIcone(value) ? 'has-img' : ''}`} style={{ '--tint': color || 'var(--brand)' }} onClick={() => { setOpen((o) => !o); setFull(false); }} aria-label="Escolher ícone"><Icone v={value} /></button>
       {open && !full && (
         <div className="emoji-grid">
