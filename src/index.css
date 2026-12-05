@@ -2237,3 +2237,17 @@ td.tot2 .so-prev { display: block; font-size: .85em; }
 .emoji-pop .emoji-grid, .emoji-pop .emoji-full { position: static !important; top: auto !important; left: auto !important; }
 .emoji-pop .emoji-grid { grid-template-columns: repeat(7, minmax(0, 40px)); justify-content: center; }
 .emoji-pop .emoji-full { width: 100% !important; }
+
+/* Carinha de quem lançou o gasto, no canto do ícone */
+.exp-cat-wrap { position: relative; flex-shrink: 0; display: inline-flex; }
+.exp-who { position: absolute; right: -6px; bottom: -6px; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); display: inline-flex; }
+.exp-who .avatar { font-size: 9px !important; }
+.exp-who-r { flex-shrink: 0; display: inline-flex; align-self: center; margin-left: auto; }
+.exp-who-r + .exp-amt { margin-left: 4px; }
+.limpar-filtros { flex-shrink: 0; white-space: nowrap; }
+@media (max-width: 719px) { .limpar-filtros { width: 100%; justify-content: center; } }
+.exp-flow { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; margin-left: auto; align-self: center; }
+.exp-flow-arrow { color: var(--muted); }
+.exp-flow + .exp-amt { margin-left: 6px; }
+@media (max-width: 719px) { .exp-flow .avatar { width: 22px !important; height: 22px !important; font-size: 9px !important; } .exp-flow-arrow { width: 12px; } }
+.exp-flow-sm { margin: 3px 0 2px !important; align-self: flex-end; }

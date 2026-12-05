@@ -122,6 +122,17 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
     g.items.push(e); if (!isPayment(e)) g.total += Number(e.amount);
   });
 
+  // quem pagou → quem divide o gasto (carinhas)
+  const fluxo = (e, cls) => {
+    const parts = participantes(e, usernames);
+    return (
+      <span className={cls} title={`${userName(e.paid_by)} pagou · dividido com ${parts.map((u) => userName(u)).join(' e ')}`}>
+        <Avatar name={fullName(e.paid_by)} username={e.paid_by} size={26} />
+        <ArrowRight size={14} className="exp-flow-arrow" />
+        <AvatarStack users={parts.map((u) => ({ username: u, name: fullName(u) }))} size={26} />
+      </span>
+    );
+  };
   const splitLabel = (e) => {
     const m = e.split_mode || '50_50';
     if (m === '100') return 'só os outros';
@@ -173,7 +184,10 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
         <Segmented value={period} onChange={(v) => { setPeriod(v); setCatFilter(''); setSubFilter(''); }} options={[
           { value: 'atual', label: 'Este mês' }, { value: 'anteriores', label: 'Anteriores' }, { value: 'tudo', label: 'Tudo' },
         ]} />
-        <div className="search"><Search size={16} /><input placeholder="Buscar…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+        <div className="search"><Search size={16} /><input placeholder="Buscar…" value={q} onChange={(e) => setQ(e.target.value)} />{q && <button className="icon-btn sm" onClick={() => setQ('')} aria-label="Limpar busca"><X size={15} /></button>}</div>
+        {(q.trim() || catFilter || subFilter || period !== 'atual') && (
+          <button className="btn btn-ghost btn-sm limpar-filtros" onClick={() => { setQ(''); setCatFilter(''); setSubFilter(''); setPeriod('atual'); }}><X size={15} /> Limpar filtros</button>
+        )}
       </div>
 
       {usedCats.length > 1 && (
@@ -256,11 +270,13 @@ function GroupDetail({ grupo, members, onBack, onEdit, groupSheet, setGroupSheet
                         <span className="exp-text">
                           <strong>{e.title}</strong>
                           <small className="exp-catline" style={{ '--c': c.cor }}>{c.nome}{subName ? ` › ${subName}` : ''}</small>
-                          <small>{iPaid ? 'Você pagou' : `${userName(e.paid_by)} pagou`} · {fmtDataCurta(expDateISO(e))} · {splitLabel(e)}</small>
+                          <small>{iPaid ? 'Você pagou' : `${userName(e.paid_by)} pagou`} · {fmtDataCurta(expDateISO(e))} · {splitLabel(e)}{e.criado_por && !sameUser(e.criado_por, e.paid_by) ? ` · lançado por ${userName(e.criado_por).toLowerCase() === 'você' ? 'você' : userName(e.criado_por)}` : ''}</small>
                           {(e.description || e.desc) && <small className="exp-desc">{e.description || e.desc}</small>}
                         </span>
+                        {fluxo(e, 'exp-flow hide-sm')}
                         <span className="exp-amt">
                           <strong className="num">{fmtBRL(e.amount)}</strong>
+                          {fluxo(e, 'exp-flow exp-flow-sm show-sm')}
                           {e.is_settled ? <small className="status-pill ok">quitada</small>
                             : iPaid ? <small className="pos">a receber {fmtBRL(Number(e.amount) - share)}</small>
                               : share > 0 ? <small className="neg">sua parte {fmtBRL(share)}</small> : <small className="muted">não participa</small>}
@@ -322,9 +338,11 @@ function PaymentSheet({ pay, grupo, members, transfers, onClose }) {
     setSaving(true);
     const row = { date: isoToBR(date), title: '💸 Pagamento', description: nota.trim(), amount: n, paid_by: from, split_mode: `100_${to}`, is_settled: false, grupo_id: grupo.id, categoria: PAY_CAT };
     const write = (r) => (pay ? supabase.from('shared_expenses').update(r).eq('id', pay.id) : supabase.from('shared_expenses').insert([r]));
-    const full = pay ? row : { id: Date.now(), ...row };
+    const full = pay ? row : { id: Date.now(), ...row, criado_por: loggedUser };
     setSharedExpenses((prev) => (pay ? prev.map((e) => (e.id === pay.id ? { ...e, ...row } : e)) : [full, ...prev]));
     let { error: err } = await write(full);
+    // banco sem a coluna criado_por: salva sem ela (a carinha usa quem pagou)
+    if (err && /criado_por/i.test(err.message || '')) { const r2 = { ...full }; delete r2.criado_por; ({ error: err } = await write(r2)); }
     if (isMissingColumn(err)) { const rest = { ...full }; delete rest.categoria; ({ error: err } = await write(rest)); }
     setSaving(false);
     if (err) { toast('Erro ao salvar o pagamento.', { type: 'error' }); if (!pay) setSharedExpenses((prev) => prev.filter((e) => e.id !== full.id)); return; }
@@ -429,9 +447,11 @@ function ExpenseSheet({ exp, grupo, members, onClose, onDelete, onManageCats }) 
     }
     const row = { date: isoToBR(date), title: finalTitle, description: desc.trim(), amount: n, paid_by: paidBy, split_mode: split, is_settled: settled, grupo_id: grupo.id, categoria: encodeCat(cat, subId, text) };
     const write = (r) => (exp ? supabase.from('shared_expenses').update(r).eq('id', exp.id) : supabase.from('shared_expenses').insert([r]));
-    const full = exp ? row : { id: Date.now(), ...row };
+    const full = exp ? row : { id: Date.now(), ...row, criado_por: loggedUser };
     setSharedExpenses((prev) => (exp ? prev.map((e) => (e.id === exp.id ? { ...e, ...row } : e)) : [full, ...prev]));
     let { error: err } = await write(full);
+    // banco sem a coluna criado_por: salva sem ela (a carinha usa quem pagou)
+    if (err && /criado_por/i.test(err.message || '')) { const r2 = { ...full }; delete r2.criado_por; ({ error: err } = await write(r2)); }
     if (isMissingColumn(err)) {
       const rest = { ...full }; delete rest.categoria;
       ({ error: err } = await write(rest));

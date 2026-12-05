@@ -70,4 +70,5 @@ export function withCatPatch(grupo, id, patch) {
 export const isMissingColumn = (error) => !!error && (error.code === 'PGRST204' || /categoria/i.test(error.message || ''));
 
 export const CATEGORIAS_SQL = `alter table shared_expenses add column if not exists categoria text;
-alter table grupos add column if not exists categorias jsonb default '[]'::jsonb;`;
+alter table grupos add column if not exists categorias jsonb default '[]'::jsonb;
+alter table shared_expenses add column if not exists criado_por text;`;
