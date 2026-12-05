@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ToastCtx, ConfirmCtx } from '../lib/hooks';
 import { useApp } from '../lib/store';
 import { X, ChevronLeft, ChevronRight, Check, ArrowLeft, Plus, Image as ImageIcon } from 'lucide-react';
@@ -172,10 +173,32 @@ export function EmojiPicker({ value, onChange, color, allowImage, small }) {
   const [txt, setTxt] = useState('');
   const [recentes, setRecentes] = useState(lerRecentes);
   const ref = useRef(null);
+  const popRef = useRef(null);
+  const btnRef = useRef(null);
+  const [pos, setPos] = useState(null);
+  // o popup fica por cima de tudo (fora de caixas com rolagem), junto ao botão; se não couber embaixo, abre em cima
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const r = btnRef.current?.getBoundingClientRect();
+      if (!r) return;
+      const w = Math.min(full ? 352 : 316, window.innerWidth - 16);
+      const h = popRef.current?.offsetHeight || (full ? 380 : 250);
+      const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+      let top = r.bottom + 6;
+      if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 6);
+      setPos({ top, left, width: w });
+    };
+    place();
+    const id = requestAnimationFrame(place);
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => { cancelAnimationFrame(id); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
+  }, [open, full]);
   const fileRef = useRef(null);
   useEffect(() => {
     if (!open) return;
-    const fora = (e) => { if (ref.current && !ref.current.contains(e.target)) { setOpen(false); setFull(false); } };
+    const fora = (e) => { if (ref.current && !ref.current.contains(e.target) && !(popRef.current && popRef.current.contains(e.target))) { setOpen(false); setFull(false); } };
     document.addEventListener('pointerdown', fora);
     return () => document.removeEventListener('pointerdown', fora);
   }, [open]);
@@ -199,8 +222,10 @@ export function EmojiPicker({ value, onChange, color, allowImage, small }) {
   const grupo = EMOJI_GRUPOS.find((g) => g.id === aba);
   return (
     <div className={`emoji-picker ${small ? 'emoji-picker-sm' : ''}`} ref={ref}>
-      <button type="button" className={`emoji-current ${isImagemIcone(value) ? 'has-img' : ''}`} style={{ '--tint': color || 'var(--brand)' }} onClick={() => { setOpen((o) => !o); setFull(false); }} aria-label="Escolher ícone"><Icone v={value} /></button>
-      {open && !full && (
+      <button ref={btnRef} type="button" className={`emoji-current ${isImagemIcone(value) ? 'has-img' : ''}`} style={{ '--tint': color || 'var(--brand)' }} onClick={() => { setOpen((o) => !o); setFull(false); }} aria-label="Escolher ícone"><Icone v={value} /></button>
+      {open && createPortal(
+        <div ref={popRef} className="emoji-pop" style={{ top: pos?.top ?? -9999, left: pos?.left ?? -9999, width: pos?.width }}>
+      {!full && (
         <div className="emoji-grid">
           {allowImage && <button type="button" className="emoji-foto" onClick={() => fileRef.current?.click()} title="Usar uma foto" aria-label="Usar uma foto"><ImageIcon size={20} /></button>}
           {atalhos.slice(0, allowImage ? 33 : 34).map((ic) => (
@@ -209,7 +234,7 @@ export function EmojiPicker({ value, onChange, color, allowImage, small }) {
           <button type="button" className="emoji-mais" onClick={() => setFull(true)} title="Mais emojis" aria-label="Mais emojis"><Plus size={20} strokeWidth={2.6} /></button>
         </div>
       )}
-      {open && full && (
+      {full && (
         <div className="emoji-full">
           <div className="emoji-full-top">
             <button type="button" className="icon-btn sm" onClick={() => setFull(false)} aria-label="Voltar"><ArrowLeft size={16} /></button>
@@ -229,6 +254,7 @@ export function EmojiPicker({ value, onChange, color, allowImage, small }) {
           </div>
         </div>
       )}
+        </div>, document.body)}
       {allowImage && <input ref={fileRef} type="file" accept="image/*" hidden onChange={foto} />}
     </div>
   );

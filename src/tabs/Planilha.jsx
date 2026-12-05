@@ -19,7 +19,9 @@ import { periodoDaData, situacaoLimite, totaisDoCartao, comprasComValorDaPlanilh
 import { exportarPlanilha, lerPlanilha } from '../lib/planilhaIO';
 
 const REMANESCENTE = false;
-const sinalBRL = (v) => `${v > 0.004 ? '+ ' : v < -0.004 ? '− ' : ''}${fmtBRL(Math.abs(v))}`;
+// positivo: só a cor verde; negativo: vermelho com −
+const sinalBRL = (v) => `${v < -0.004 ? '− ' : ''}${fmtBRL(Math.abs(v))}`;
+const zero = (v) => Math.abs(v || 0) < 0.005;
 const BASE_SECTIONS = [
   { key: 'Rendas', label: 'Rendas', op: 'soma', color: 'var(--inc)', Icon: TrendingUp, sym: '↗', falta: 'A receber', feito: 'confirmado' },
   { key: 'Gastos', label: 'Despesas', op: 'subtracao', color: 'var(--exp)', Icon: TrendingDown, sym: '↘', falta: 'A pagar', feito: 'confirmado' },
@@ -755,7 +757,9 @@ export default function Planilha() {
     const falta = faltaEm(pks, items);
     if (!falta && Math.abs(prev) < 0.005) return <b className="tot-zero">{fm(0)}</b>;
     if (!falta) return <b className="tot-ok" title="Tudo confirmado">✓ {fm(ok)}</b>;
-    return <><b className={Math.abs(ok) < 0.005 ? 'tot-nada' : ''}>✓ {fm(ok)}</b><small title="Previsto">? {fm(prev)}</small></>;
+    // confirmado zerado não aparece: fica só o previsto
+    if (zero(ok)) return <small className="so-prev" title="Previsto">? {fm(prev)}</small>;
+    return <><b>✓ {fm(ok)}</b><small title="Previsto">? {fm(prev)}</small></>;
   };
   const compact = focus || (fitOn && NC > 6); // muitas colunas: números sem "R$" para caber mais
   const fm = compact ? fmtNum : fmtBRL;
@@ -843,10 +847,10 @@ export default function Planilha() {
   const renderMobileBlock = () => (
     <div className={`mob-block ${quinz ? 'quinz-mob' : ''}`}>
       <div className="mob-sum">
-        <div className="ms-saldo"><small>Saldo · {blockLabel}</small><strong className={`num ${r.saldoOk < 0 ? 'neg' : 'pos'}`}>✓ {sinalBRL(r.saldoOk)}</strong>{r.saldoF && <em>? {sinalBRL(r.saldo)}</em>}</div>
-        <div><small>Rendas</small><strong className="num inc">✓ {fmtBRL(r.rendasOk)}</strong>{r.rendasF && <em>? {fmtBRL(r.rendas)}</em>}</div>
-        <div><small>Despesas</small><strong className="num exp">✓ {fmtBRL(r.gastosOk)}</strong>{r.gastosF && <em>? {fmtBRL(r.gastos)}</em>}</div>
-        <div><small>Investim.</small><strong className="num inv">✓ {fmtBRL(r.investOk)}</strong>{r.investF && <em>? {fmtBRL(r.invest)}</em>}</div>
+        <div className="ms-saldo"><small>Saldo · {blockLabel}</small>{!(r.saldoF && zero(r.saldoOk)) && <strong className={`num ${r.saldoOk < 0 ? 'neg' : 'pos'}`}>✓{'\u00a0'}{sinalBRL(r.saldoOk)}</strong>}{r.saldoF && <em>? {sinalBRL(r.saldo)}</em>}</div>
+        <div><small>Rendas</small>{!(r.rendasF && zero(r.rendasOk)) && <strong className="num inc">✓{'\u00a0'}{fmtBRL(r.rendasOk)}</strong>}{r.rendasF && <em>? {fmtBRL(r.rendas)}</em>}</div>
+        <div><small>Despesas</small>{!(r.gastosF && zero(r.gastosOk)) && <strong className="num exp">✓{'\u00a0'}{fmtBRL(r.gastosOk)}</strong>}{r.gastosF && <em>? {fmtBRL(r.gastos)}</em>}</div>
+        <div><small>Investim.</small>{!(r.investF && zero(r.investOk)) && <strong className="num inv">✓{'\u00a0'}{fmtBRL(r.investOk)}</strong>}{r.investF && <em>? {fmtBRL(r.invest)}</em>}</div>
       </div>
       <Segmented value={mobView} onChange={setMobView} options={[{ value: 'mes', label: 'Por mês' }, { value: 'item', label: 'Por item' }]} />
 
@@ -857,7 +861,7 @@ export default function Planilha() {
           <section key={m.mi} className={`mob-month ${open ? 'open' : ''} ${isNowM ? 'now' : ''}`}>
             <button className="mob-month-head" onClick={() => setOpenMes(open ? null : m.mi)} aria-expanded={open}>
               <span className="mm-title"><strong>{MESES_LONGOS[m.mi]}</strong>{isNowM && <em>atual</em>}<small>{m.all ? `${m.done}/${m.all} confirmados` : 'sem valores'}</small></span>
-              <span className={`mm-saldo num ${m.saldoOk < 0 ? 'neg' : 'pos'}`}>✓ {sinalBRL(m.saldoOk)}{m.done < m.all && <small>? {sinalBRL(m.saldo)}</small>}</span>
+              <span className={`mm-saldo num ${m.saldoOk < 0 ? 'neg' : 'pos'}`}>{!(m.done < m.all && zero(m.saldoOk)) && <>✓ {sinalBRL(m.saldoOk)}</>}{m.done < m.all && <small>? {sinalBRL(m.saldo)}</small>}</span>
               <ChevronDown size={18} className={open ? 'rot' : ''} />
             </button>
             <div className="mm-secs">
@@ -1200,7 +1204,7 @@ export default function Planilha() {
                 <button onClick={() => setResTab(open ? 'geral' : s.key)} aria-expanded={open}>
                   <span className="sec-sym"><s.Icon size={16} strokeWidth={2.4} /></span>
                   <span className="res-title"><strong>{s.label}</strong><small>{faltaEm(idxs.map((i) => periods[i].key), categorias[s.key] || []) ? `? ${fmtBRL(s.t)}` : ''}{s.op === 'soma' || !rr.rendas ? '' : `${faltaEm(idxs.map((i) => periods[i].key), categorias[s.key] || []) ? ' · ' : ''}${Math.round((s.t / rr.rendas) * 100)}% das rendas`}</small></span>
-                  <strong className="num res-total">✓ {fmtBRL(s.ok)}</strong>
+                  {!(zero(s.ok) && faltaEm(idxs.map((i) => periods[i].key), categorias[s.key] || [])) && <strong className="num res-total">✓ {fmtBRL(s.ok)}</strong>}
                   <ChevronDown size={18} className={`muted res-chev ${open ? 'rot' : ''}`} />
                 </button>
                 {open && detalhe(s)}
@@ -1211,7 +1215,7 @@ export default function Planilha() {
             <div className="res-static">
               <span className="sec-sym"><Wallet size={16} strokeWidth={2.4} /></span>
               <span className="res-title"><strong>Saldo · {blockLabel}</strong>{rr.saldoF && <small>? {sinalBRL(rr.saldo)}</small>}</span>
-              <strong className="num res-total">✓ {sinalBRL(rr.saldoOk)}</strong>
+              {!(rr.saldoF && zero(rr.saldoOk)) && <strong className="num res-total">✓ {sinalBRL(rr.saldoOk)}</strong>}
               <span className="res-chev-space" />
             </div>
           </li>
@@ -1252,7 +1256,7 @@ export default function Planilha() {
       {focus && (
         <div className="focus-bar">
           <Stepper wide={view !== 'ano'} label={blockLabel} onPrev={() => stepBlock(-1)} onNext={() => stepBlock(1)} onLabelClick={view === 'mes' ? goToday : blockToday} />
-          <span className={`focus-saldo ${r.saldoOk < 0 ? 'neg' : 'pos'}`}>Saldo: <strong className="num">✓ {sinalBRL(r.saldoOk)}</strong>{r.saldoF && <small className="muted"> ? {sinalBRL(r.saldo)}</small>}</span>
+          <span className={`focus-saldo ${r.saldoOk < 0 ? 'neg' : 'pos'}`}>Saldo: {!(r.saldoF && zero(r.saldoOk)) && <strong className="num">✓ {sinalBRL(r.saldoOk)}</strong>}{r.saldoF && <small className="muted"> ? {sinalBRL(r.saldo)}</small>}</span>
           {zoomCtl}
           <div className="toolbar-end">
             <button className="btn btn-ghost btn-sm hide-sm" onClick={() => setAddItem({ tipo: 'Gastos' })}><Plus size={15} /> Item</button>
@@ -1315,7 +1319,7 @@ export default function Planilha() {
                 m: { ok: pis.reduce((a, { i }) => a + saldo(i, 'validados'), 0), prev: pis.reduce((a, { i }) => a + saldo(i), 0), falta: faltaEm(pis.map(({ p }) => p.key), tudo) } },
             ];
             const tom = (x) => (x.ok < -0.004 ? 'neg' : x.ok > 0.004 ? 'pos' : 'zero');
-            const val = (x, sinal) => <><b>✓ {sinal ? sinalBRL(x.ok) : fmtBRL(x.ok)}</b>{x.falta && <small>? {sinal ? sinalBRL(x.prev) : fmtBRL(x.prev)}</small>}</>;
+            const val = (x, sinal) => <>{!(x.falta && zero(x.ok)) && <b>✓ {sinal ? sinalBRL(x.ok) : fmtBRL(x.ok)}</b>}{x.falta && <small>? {sinal ? sinalBRL(x.prev) : fmtBRL(x.prev)}</small>}</>;
             return (
               <div className="mres2">
                 {linhas.map((l) => {
@@ -1494,9 +1498,6 @@ export default function Planilha() {
           </table>
         </div>
       )}
-      {isTable && totalItems > 0 && isDesktop && (
-        <p className="table-hint">Enter/↓ desce · ↑ sobe · botão direito na célula: anotação, cor e parcelamento · clique no nome para editar o item · clique nos totais para ver o que falta</p>
-      )}
 
       <button className="fab show-sm" onClick={() => (aba === 'cartoes' ? setCompraEdit({ card: settings.cartoes[0] }) : setAddItem({ tipo: 'Gastos' }))} aria-label="Adicionar"><Plus size={26} /></button>
 
@@ -1594,13 +1595,13 @@ export default function Planilha() {
 // ---------- Componentes de apoio ----------
 // Valor com sinal: + verde quando sobra, − vermelho quando falta
 // Saldo: em cima o confirmado (verde com +, vermelho com −); embaixo, em cinza, o previsto
-const sinal = (r, fm) => `${r > 0 ? '+ ' : r < 0 ? '− ' : ''}${fm(Math.abs(r))}`;
+const sinal = (r, fm) => `${r < 0 ? '− ' : ''}${fm(Math.abs(r))}`;
 function SaldoTd({ v, prev, total, fm = fmtBRL, span }) {
   const r = Math.round((v || 0) * 100) / 100;
   const pv = prev == null ? null : Math.round(prev * 100) / 100;
   return (
     <td colSpan={span} className={`num saldo-val ${total ? 'col-total' : ''} ${r < 0 ? 'neg' : r > 0 ? 'pos' : 'zero'}`}>
-      <b>✓ {sinal(r, fm)}</b>
+      {!(pv != null && r === 0) && <b>✓ {sinal(r, fm)}</b>}
       {pv != null && <small className="saldo-prev" title="Previsto">? {sinal(pv, fm)}</small>}
     </td>
   );

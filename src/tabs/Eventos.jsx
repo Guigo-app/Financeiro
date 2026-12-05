@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Search, Images, Paperclip, FileText, Download, Plus, MapPin, Clock, Repeat, Link as LinkIcon, Pencil, Trash2, Copy, Crown, ImagePlus, X, ChevronLeft, ChevronRight, ArrowLeft, Users, Lock, ExternalLink, CalendarDays, LoaderCircle, FolderPlus, Eye } from 'lucide-react';
+import { Search, Images, Paperclip, FileText, Download, Plus, MapPin, Clock, Repeat, Link as LinkIcon, Pencil, Trash2, Copy, Crown, ImagePlus, X, ChevronLeft, ChevronRight, ArrowLeft, Users, Lock, ExternalLink, CalendarDays, LoaderCircle, FolderPlus, Eye, UserRound } from 'lucide-react';
 import { useApp } from '../lib/store';
 import { attachInfo, fmtSize, openAttachment, downloadAttachment, blobUrlFor, readAsDataURL } from '../lib/attachments';
 import {
@@ -532,6 +532,7 @@ function EventForm({ initial, onClose }) {
     delete out.mine; delete out.ownerName; delete out.canEdit;
     if (inSharedList) { out.isShared = false; out.sharedWith = []; }
     if (!out.isShared) out.sharedWith = [];
+    if (!list?.coletiva || !out.participantes?.length) delete out.participantes;
     let ok = true;
     if (ev.id && !sameUser(origOwner, destOwner)) {
       // mudou de agenda (ex.: da minha para uma coletiva de outra pessoa): sai de uma e entra na outra
@@ -592,6 +593,21 @@ function EventForm({ initial, onClose }) {
             {ev.repeatEndType === 'data' && <Field label="Data final"><input className="input" type="date" min={ev.startDate} value={ev.repeatEndDate} onChange={(e) => set({ repeatEndDate: e.target.value })} /></Field>}
           </div>
         )}
+        {list?.coletiva && (() => {
+          const membros = [list.owner, ...(list.sharedWith || [])].filter((u, i, a) => a.findIndex((x) => sameUser(x, u)) === i && !sameUser(u, loggedUser));
+          const users = appUsers.filter((u) => membros.some((m) => sameUser(m, u.username)));
+          const alguns = !!ev.participantes?.length;
+          const sel = (ev.participantes || []).filter((u) => !sameUser(u, loggedUser));
+          return (
+            <Field label="Quem participa" hint={alguns ? 'Só as pessoas escolhidas (e você) veem este evento na agenda coletiva.' : 'Todos da agenda coletiva veem e podem editar este evento.'}>
+              <div className="chip-wrap">
+                <button type="button" className={`chip ${!alguns ? 'on' : ''}`} onClick={() => set({ participantes: [] })}><Users size={14} /> Todos da agenda</button>
+                <button type="button" className={`chip ${alguns ? 'on' : ''}`} onClick={() => set({ participantes: [loggedUser, ...(membros[0] ? [membros[0]] : [])] })}><UserRound size={14} /> Só algumas pessoas</button>
+              </div>
+              {alguns && <div className="mt-8"><UserChips users={users} selected={sel} onToggle={(u) => { const nx = sel.some((x) => sameUser(x, u)) ? sel.filter((x) => !sameUser(x, u)) : [...sel, u]; set({ participantes: nx.length ? [loggedUser, ...nx] : [] }); }} /></div>}
+            </Field>
+          );
+        })()}
         {inSharedList ? (
           <p className="info-line"><Users size={15} /> {list.coletiva ? `"${list.nome}" é uma agenda coletiva: todos os participantes veem e podem editar este evento.` : `A lista "${list.nome}" já é compartilhada — quem tem acesso a ela verá este evento.`}</p>
         ) : (
@@ -635,7 +651,7 @@ function EventView({ ev, occStart, list, onClose, onEdit, onDuplicate }) {
   const imgs = atts.filter((a) => a.isImage);
   const docs = atts.filter((a) => !a.isImage);
   const mine = sameUser(ev.owner, loggedUser);
-  const guests = Array.from(new Set([...(list?.sharedWith || []), ...(ev.sharedWith || [])])).filter((g) => !sameUser(g, ev.owner));
+  const guests = (ev.participantes?.length ? ev.participantes : Array.from(new Set([...(list?.sharedWith || []), ...(ev.sharedWith || [])]))).filter((g) => !sameUser(g, ev.owner));
   const rep = descreverRepeticao(ev);
 
   const del = async () => {
