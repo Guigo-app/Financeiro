@@ -279,16 +279,14 @@ function Shell({ session, setSession, onLogout }) {
   }, [data.categorias_eventos, allUsersData, loggedUser]);
 
   const allEvents = useMemo(() => {
-    // evento de agenda coletiva só para algumas pessoas: quem não participa não vê
-    const participa = (e) => !(e.participantes?.length) || e.participantes.some((u) => sameUser(u, loggedUser));
-    const evs = data.eventos.filter(participa).map((e) => ({ ...e, owner: loggedUser, mine: true, canEdit: true }));
+    const evs = data.eventos.map((e) => ({ ...e, owner: loggedUser, mine: true, canEdit: true }));
     allUsersData.filter((u) => !sameUser(u.username, loggedUser)).forEach((row) => {
       const lists = row.categorias_eventos || [];
       (row.eventos || []).forEach((ev) => {
         const explicit = ev.sharedWith?.some((u) => sameUser(u, loggedUser));
         const lista = lists.find((l) => l.nome === ev.categoria);
         const viaList = lista?.sharedWith?.some((u) => sameUser(u, loggedUser));
-        if ((explicit || viaList) && participa(ev)) {
+        if (explicit || viaList) {
           const ownerName = appUsers.find((au) => sameUser(au.username, row.username))?.name || row.username;
           // incluído no evento ou numa agenda coletiva: o evento é da agenda dele também (pode editar)
           evs.push({ ...ev, owner: row.username, ownerName, mine: false, canEdit: explicit || (viaList && lista?.tipo === 'coletiva') });

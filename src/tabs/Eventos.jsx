@@ -6,7 +6,7 @@ import {
   MESES_LONGOS, DIAS_SEMANA, todayISO, isoFromDate, dateFromISO, daysInMonth, eventsByDay, fmtDataLonga, relDia, isoToBR,
   descreverRepeticao, compressImage, uid, sameUser, addDays, occurrences,
 } from '../lib/utils';
-import { Sheet, Field, Segmented, Stepper, ColorSwatches, EmojiPicker, Empty, UserChips, Avatar, Icone } from '../components/ui';
+import { Sheet, Field, Segmented, Stepper, ColorSwatches, EmojiPicker, Empty, UserChips, Avatar, AvatarStack, Icone } from '../components/ui';
 import { isImagemIcone } from '../lib/emojis';
 
 const icoTxt = (v) => (isImagemIcone(v) ? '' : v || '');
@@ -132,8 +132,15 @@ export default function Eventos() {
 
   // ---------- Renderizações ----------
   const renderAgenda = (from, to, emptyText) => {
+    // evento de vários dias aparece uma vez só (no primeiro dia), com início e fim
+    const vistos = new Set();
+    const porDia = {};
     const days = [];
-    for (let d = new Date(from); d <= to; d = addDays(d, 1)) { const k = isoFromDate(d); if (byDay[k]?.length) days.push(k); }
+    for (let d = new Date(from); d <= to; d = addDays(d, 1)) {
+      const k = isoFromDate(d);
+      const itens = (byDay[k] || []).filter((x) => { const id = x.ev.id + x.occStart; if (vistos.has(id)) return false; vistos.add(id); return true; });
+      if (itens.length) { porDia[k] = itens; days.push(k); }
+    }
     if (!days.length) return <Empty icon="🗓️" title="Nada por aqui" text={emptyText} action={<button className="btn btn-primary" onClick={() => quickAdd()}><Plus size={16} /> Novo evento</button>} />;
     const t = todayISO();
     return (
@@ -144,7 +151,7 @@ export default function Eventos() {
               <span className="ag-num">{dateFromISO(k).getDate()}</span>
               <span className="ag-label"><strong>{relDia(k) || DIAS_SEMANA[dateFromISO(k).getDay()]}</strong><small>{fmtDataLonga(k)}</small></span>
             </header>
-            <div className="ag-items">{byDay[k].map(({ ev, occStart, occEnd }) => <EventRow key={ev.id + occStart} ev={ev} occStart={occStart} occEnd={occEnd} day={k} list={listOfEv(ev)} onClick={() => openEv(ev, occStart)} />)}</div>
+            <div className="ag-items">{porDia[k].map(({ ev, occStart, occEnd }) => <EventRow key={ev.id + occStart} ev={ev} occStart={occStart} occEnd={occEnd} day={k} list={listOfEv(ev)} periodo onClick={() => openEv(ev, occStart)} />)}</div>
           </section>
         ))}
       </div>
@@ -416,8 +423,14 @@ function TimeGrid({ days, byDay, onSlot, onOpen, onDayClick, swipe }) {
 }
 
 // ---------- Criação rápida (título + horário), com "Mais opções" para o formulário completo ----------
-function EventRow({ ev, occStart, occEnd, day, list, onClick, showDate }) {
+function EventRow({ ev, occStart, occEnd, day, list, onClick, showDate, periodo }) {
+  const { fullName } = useApp();
   const multi = occStart !== occEnd;
+  const curta = (iso) => { const d = dateFromISO(iso); return `${d.getDate()} ${MESES_CURTOS[d.getMonth()].toLowerCase()}`; };
+  // quem participa: os marcados no evento, ou quem tem acesso (evento/agenda compartilhados)
+  const pessoas = (ev.participantes?.length ? ev.participantes
+    : (ev.sharedWith?.length || list?.sharedWith?.length) ? [ev.owner || list?.owner, ...(ev.sharedWith || []), ...(list?.sharedWith || [])] : [])
+    .filter((u, i, a) => u && a.findIndex((x) => sameUser(x, u)) === i);
   return (
     <button className="ev-row" style={{ '--c': ev.color || 'var(--brand)' }} onClick={onClick}>
       <span className="ev-ico"><Icone v={ev.icon} /></span>
@@ -425,13 +438,13 @@ function EventRow({ ev, occStart, occEnd, day, list, onClick, showDate }) {
         <strong>{ev.nome}</strong>
         <small>
           {showDate && <>{relDia(day) || fmtDataCurtaEv(day)} · </>}
-          {ev.startTime && day === occStart ? <><Clock size={12} /> {ev.startTime}{ev.endTime && !multi ? `–${ev.endTime}` : ''}</> : multi ? `Dia ${Math.round((dateFromISO(day) - dateFromISO(occStart)) / 86400000) + 1} de ${Math.round((dateFromISO(occEnd) - dateFromISO(occStart)) / 86400000) + 1}` : 'Dia todo'}
+          {multi && periodo ? <>{curta(occStart)} → {curta(occEnd)}{ev.startTime ? ` · ${ev.startTime}` : ''}</> : ev.startTime && day === occStart ? <><Clock size={12} /> {ev.startTime}{ev.endTime && !multi ? `–${ev.endTime}` : ''}</> : multi ? `Dia ${Math.round((dateFromISO(day) - dateFromISO(occStart)) / 86400000) + 1} de ${Math.round((dateFromISO(occEnd) - dateFromISO(occStart)) / 86400000) + 1}` : 'Dia todo'}
           {ev.lugar && <> · <MapPin size={12} /> {ev.lugar}</>}
         </small>
       </span>
       <span className="ev-meta">
         {ev.repeatType && ev.repeatType !== 'nenhum' && <Repeat size={14} className="muted" />}
-        {!ev.mine && <Avatar name={ev.ownerName} username={ev.owner} size={20} />}
+        {pessoas.length > 0 ? <AvatarStack users={pessoas.map((u) => ({ username: u, name: fullName(u) }))} size={22} max={3} /> : !ev.mine && <Avatar name={ev.ownerName} username={ev.owner} size={20} />}
         {list && <span className="ev-list"><Icone v={list.icon} /></span>}
         {ev.imagens?.length > 0 && (() => {
           const atts = ev.imagens.map(attachInfo);
@@ -594,17 +607,18 @@ function EventForm({ initial, onClose }) {
           </div>
         )}
         {list?.coletiva && (() => {
-          const membros = [list.owner, ...(list.sharedWith || [])].filter((u, i, a) => a.findIndex((x) => sameUser(x, u)) === i && !sameUser(u, loggedUser));
-          const users = appUsers.filter((u) => membros.some((m) => sameUser(m, u.username)));
+          // todos da agenda veem o evento; aqui se marca quem vai (pode ser só você)
+          const membros = [list.owner, ...(list.sharedWith || []), loggedUser].filter((u, i, a) => a.findIndex((x) => sameUser(x, u)) === i);
+          const users = appUsers.filter((u) => membros.some((m) => sameUser(m, u.username))).map((u) => ({ ...u, you: false }));
           const alguns = !!ev.participantes?.length;
-          const sel = (ev.participantes || []).filter((u) => !sameUser(u, loggedUser));
+          const sel = ev.participantes || [];
           return (
-            <Field label="Quem participa" hint={alguns ? 'Só as pessoas escolhidas (e você) veem este evento na agenda coletiva.' : 'Todos da agenda coletiva veem e podem editar este evento.'}>
+            <Field label="Quem participa" hint={alguns ? 'Todos da agenda veem o evento; só as pessoas marcadas aparecem como participantes.' : 'Todos da agenda participam.'}>
               <div className="chip-wrap">
                 <button type="button" className={`chip ${!alguns ? 'on' : ''}`} onClick={() => set({ participantes: [] })}><Users size={14} /> Todos da agenda</button>
-                <button type="button" className={`chip ${alguns ? 'on' : ''}`} onClick={() => set({ participantes: [loggedUser, ...(membros[0] ? [membros[0]] : [])] })}><UserRound size={14} /> Só algumas pessoas</button>
+                <button type="button" className={`chip ${alguns ? 'on' : ''}`} onClick={() => set({ participantes: [loggedUser] })}><UserRound size={14} /> Só algumas pessoas</button>
               </div>
-              {alguns && <div className="mt-8"><UserChips users={users} selected={sel} onToggle={(u) => { const nx = sel.some((x) => sameUser(x, u)) ? sel.filter((x) => !sameUser(x, u)) : [...sel, u]; set({ participantes: nx.length ? [loggedUser, ...nx] : [] }); }} /></div>}
+              {alguns && <div className="mt-8"><UserChips users={users} selected={sel} onToggle={(u) => { const nx = sel.some((x) => sameUser(x, u)) ? sel.filter((x) => !sameUser(x, u)) : [...sel, u]; set({ participantes: nx }); }} /></div>}
             </Field>
           );
         })()}
@@ -702,7 +716,7 @@ function EventView({ ev, occStart, list, onClose, onEdit, onDuplicate }) {
         <div className="guests">
           <span className="field-label">Participantes</span>
           <ul>
-            <li><Avatar name={fullName(ev.owner)} username={ev.owner} size={28} /><span>{mine ? 'Você' : ev.ownerName || ev.owner}</span><small><Crown size={12} /> organizador</small></li>
+            {(!ev.participantes?.length || ev.participantes.some((u) => sameUser(u, ev.owner))) && <li><Avatar name={fullName(ev.owner)} username={ev.owner} size={28} /><span>{mine ? 'Você' : ev.ownerName || ev.owner}</span><small><Crown size={12} /> organizador</small></li>}
             {guests.map((g) => {
               const st = eventRsvps.find((r) => r.event_id === ev.id && sameUser(r.username, g))?.status;
               const name = sameUser(g, loggedUser) ? 'Você' : appUsers.find((u) => sameUser(u.username, g))?.name || g;
